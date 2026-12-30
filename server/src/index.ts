@@ -222,6 +222,7 @@ io.on('connection', (socket) => {
     player.hand.push(drawn);
     room.turnPhase = 'discard';
 
+    console.log(`[draw_tile] room=${room.roomCode} player=${player.name} tile=${drawn.label}`);
     broadcastRoomState(io, room);
   });
 
@@ -247,6 +248,7 @@ io.on('connection', (socket) => {
     room.turnSeatIndex = (room.turnSeatIndex + 1) % room.players.length;
     room.turnPhase = 'draw';
 
+    console.log(`[discard_tile] room=${room.roomCode} player=${player.name} tile=${discarded.label}`);
     broadcastRoomState(io, room);
   });
 
