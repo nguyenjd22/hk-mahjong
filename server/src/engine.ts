@@ -75,7 +75,9 @@ export interface EngineRoom {
   wall: Tile[];
   discards: DiscardEntry[];
   turnSeatIndex: number;
-  turnPhase: 'draw' | 'discard' | 'claim';
+  turnPhase: 'draw' | 'replacement_draw' | 'discard' | 'claim';
+  /** Set when a player just drew a flower and must draw a replacement from the back of the wall */
+  lastDrawnFlower: Tile | null;
   /** True only when the active player just drew/dealt/kong-replaced (eligible for Self-Draw Win) */
   canSelfDrawNow: boolean;
   /** True if the current tile was drawn from the back of the wall after a Flower or Kong */
@@ -501,6 +503,7 @@ export function startGame(room: EngineRoom, customWall?: Tile[]): { ok: boolean;
   room.phase = 'playing';
   room.turnSeatIndex = room.dealerSeatIndex;
   room.turnPhase = 'discard';
+  room.lastDrawnFlower = null;
   room.canSelfDrawNow = true;
   room.lastDrawWasReplacement = false;
   room.pendingClaim = null;
@@ -527,7 +530,10 @@ export function drawTile(
   room: EngineRoom,
   playerId: string
 ): { ok: boolean; error?: string; drawn?: Tile; flowersDrawn?: Tile[] } {
-  if (room.phase !== 'playing' || room.turnPhase !== 'draw') {
+  if (
+    room.phase !== 'playing' ||
+    (room.turnPhase !== 'draw' && room.turnPhase !== 'replacement_draw')
+  ) {
     return { ok: false, error: 'Not in draw phase.' };
   }
   const player = room.players.find((p) => p.playerId === playerId);
@@ -536,55 +542,46 @@ export function drawTile(
   }
   if (room.wall.length === 0) {
     room.phase = 'round_over';
+    room.lastDrawnFlower = null;
     room.roundResult = { type: 'draw' };
     room.lastEvent = 'Wall exhausted — Draw round (Lau Guk)';
     return { ok: true };
   }
 
-  const flowersDrawn: Tile[] = [];
-  let drawn: Tile | undefined;
+  const isBackWallReplacement = room.turnPhase === 'replacement_draw';
+  // Normal draw pulls from the front of the wall; Bou Fa replacement pulls from the back (other side)
+  const tile = isBackWallReplacement ? room.wall.pop()! : room.wall.shift()!;
 
-  const first = room.wall.shift()!;
-  if (first.suit === 'flowers') {
-    player.flowers.push(first);
-    flowersDrawn.push(first);
-    while (room.wall.length > 0) {
-      const rep = room.wall.pop()!;
-      if (rep.suit === 'flowers') {
-        player.flowers.push(rep);
-        flowersDrawn.push(rep);
-      } else {
-        drawn = rep;
-        player.hand.push(rep);
-        break;
-      }
+  if (tile.suit === 'flowers') {
+    player.flowers.push(tile);
+    player.flowers = sortHand(player.flowers);
+    room.lastDrawnFlower = tile;
+
+    if (room.wall.length === 0) {
+      room.phase = 'round_over';
+      room.roundResult = { type: 'draw' };
+      room.lastEvent = 'Wall exhausted — Draw round (Lau Guk)';
+      return { ok: true, flowersDrawn: [tile] };
     }
-  } else {
-    drawn = first;
-    player.hand.push(first);
+
+    room.turnPhase = 'replacement_draw';
+    room.lastEvent = `🌸 ${player.name} drew ${tile.label} — draw replacement from back wall (Bou Fa)`;
+    return { ok: true, flowersDrawn: [tile] };
   }
 
+  player.hand.push(tile);
   player.hand = sortHand(player.hand);
-  player.flowers = sortHand(player.flowers);
-
-  // If the wall ran out while replacing a flower, end in a draw
-  if (!drawn) {
-    room.phase = 'round_over';
-    room.roundResult = { type: 'draw' };
-    room.lastEvent = 'Wall exhausted — Draw round (Lau Guk)';
-    return { ok: true, flowersDrawn };
-  }
-
-  player.lastDrawnTileId = drawn.id;
+  player.lastDrawnTileId = tile.id;
+  room.lastDrawnFlower = null;
   room.turnPhase = 'discard';
   room.canSelfDrawNow = true;
-  room.lastDrawWasReplacement = flowersDrawn.length > 0;
+  room.lastDrawWasReplacement = isBackWallReplacement;
 
-  if (flowersDrawn.length > 0) {
-    room.lastEvent = `${player.name} drew ${flowersDrawn.length} flower(s) and replaced from the wall`;
+  if (isBackWallReplacement) {
+    room.lastEvent = `${player.name} drew a replacement tile from the back wall (Bou Fa)`;
   }
 
-  return { ok: true, drawn, flowersDrawn };
+  return { ok: true, drawn: tile, flowersDrawn: [] };
 }
 
 export function declareSelfDrawWin(
@@ -931,6 +928,7 @@ export function buildViewForPlayer(room: EngineRoom, playerId: string): RoomStat
     myLastDrawnTileId: me ? me.lastDrawnTileId : null,
     turnSeatIndex: room.turnSeatIndex,
     turnPhase: room.turnPhase,
+    lastDrawnFlower: room.lastDrawnFlower,
     wallRemaining: room.wall.length,
     discards: room.discards,
     myClaimOptions,

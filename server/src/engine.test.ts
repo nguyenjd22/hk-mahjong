@@ -53,6 +53,7 @@ function makeRoom(playerCount = 4): EngineRoom {
     discards: [],
     turnSeatIndex: 0,
     turnPhase: 'draw',
+    lastDrawnFlower: null,
     canSelfDrawNow: false,
     lastDrawWasReplacement: false,
     pendingClaim: null,
@@ -128,7 +129,7 @@ describe('Flower replacement rules', () => {
     expect(room.players[1].flowers).toHaveLength(0);
   });
 
-  it('replaces a flower drawn during drawTile from the back of the wall', () => {
+  it('prompts for back-of-wall replacement (Bou Fa) when drawing a flower during drawTile', () => {
     const room = makeRoom(2);
     room.phase = 'playing';
     room.turnSeatIndex = 0;
@@ -141,13 +142,22 @@ describe('Flower replacement rules', () => {
     // Front = drawnFlower, Back = backTile
     room.wall = [drawnFlower, middleTile, backTile];
 
-    const res = drawTile(room, 'p0');
-    expect(res.ok).toBe(true);
-    expect(res.flowersDrawn?.map((f) => f.value)).toEqual(['F3']);
-    expect(res.drawn?.id).toBe(backTile.id);
+    // Step 1: Normal draw hits Flower F3 -> enters replacement_draw phase
+    const res1 = drawTile(room, 'p0');
+    expect(res1.ok).toBe(true);
+    expect(res1.flowersDrawn?.map((f) => f.value)).toEqual(['F3']);
+    expect(room.turnPhase).toBe('replacement_draw');
+    expect(room.lastDrawnFlower?.id).toBe(drawnFlower.id);
     expect(room.players[0].flowers.map((f) => f.value)).toEqual(['F3']);
+
+    // Step 2: Click "Draw from Back Wall (Bou Fa)" -> pulls backTile from back of wall
+    const res2 = drawTile(room, 'p0');
+    expect(res2.ok).toBe(true);
+    expect(res2.drawn?.id).toBe(backTile.id);
     expect(room.players[0].hand.map((t) => t.id)).toContain(backTile.id);
     expect(room.turnPhase).toBe('discard');
+    expect(room.lastDrawnFlower).toBeNull();
+    expect(room.lastDrawWasReplacement).toBe(true);
   });
 });
 
@@ -622,7 +632,9 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
     // Back of wall = 9 Characters (the winning replacement tile!)
     room.wall = [makeTile('flowers', 'F2', 0), makeTile('winds', 'N', 0), makeTile('characters', '9', 1)];
 
-    drawTile(room, 'p0');
+    drawTile(room, 'p0'); // Draws Flower F2 -> enters replacement_draw
+    expect(room.turnPhase).toBe('replacement_draw');
+    drawTile(room, 'p0'); // Draws 9 Characters from back of wall (Bou Fa)
     const preview = buildViewForPlayer(room, 'p0').selfDrawWinPreview;
     expect(preview).not.toBeNull();
     // 2 Dragon pongs (+2) + Self-Draw (+1) + Flower / Kong Replacement Win (+1) = 4 Faan

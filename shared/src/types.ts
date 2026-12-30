@@ -117,7 +117,9 @@ export interface RoomStateView {
   myHand: Tile[];               // Private: only sent to the owning player (auto-sorted)
   myLastDrawnTileId: string | null; // Highlighted red in your hand until you discard
   turnSeatIndex: number;        // Which seat's turn it is
-  turnPhase: 'draw' | 'discard' | 'claim';
+  turnPhase: 'draw' | 'replacement_draw' | 'discard' | 'claim';
+  /** Present during 'replacement_draw' so the UI can show which flower triggered Bou Fa */
+  lastDrawnFlower: Tile | null;
   wallRemaining: number;
   discards: DiscardEntry[];
   /** Present only when turnPhase === 'claim' and THIS player is eligible to claim */

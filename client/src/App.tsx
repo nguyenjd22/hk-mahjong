@@ -469,11 +469,17 @@ export function App() {
             </strong>
           ) : isMyTurn ? (
             <strong>
-              Your Turn — {roomState.turnPhase === 'draw' ? 'Draw a tile' : 'Click a tile to discard'}
+              Your Turn —{' '}
+              {roomState.turnPhase === 'draw'
+                ? 'Draw a tile'
+                : roomState.turnPhase === 'replacement_draw'
+                ? 'Flower! Draw from back wall (Bou Fa)'
+                : 'Click a tile to discard'}
             </strong>
           ) : (
             <span>
-              Waiting for {activePlayer?.name ?? '...'} ({roomState.turnPhase})
+              Waiting for {activePlayer?.name ?? '...'} (
+              {roomState.turnPhase === 'replacement_draw' ? 'Bou Fa' : roomState.turnPhase})
             </span>
           )}
         </div>
@@ -633,11 +639,26 @@ export function App() {
                 Draw Tile
               </button>
             )}
+            {isMyTurn && roomState.turnPhase === 'replacement_draw' && (
+              <button className="btn-bou-fa" onClick={() => socket?.emit('draw_tile')}>
+                🌸 Draw from Back Wall (Bou Fa)
+              </button>
+            )}
             {isMyTurn && roomState.turnPhase === 'discard' && (
               <span className="discard-reminder">👆 Click a tile to discard</span>
             )}
           </div>
         </div>
+
+        {isMyTurn && roomState.turnPhase === 'replacement_draw' && roomState.lastDrawnFlower && (
+          <div className="bou-fa-banner">
+            <MahjongTile tile={roomState.lastDrawnFlower} size="mini" />
+            <span>
+              You drew <strong>{roomState.lastDrawnFlower.label}</strong>! Draw a replacement tile
+              from the back of the wall (<strong>Bou Fa / 補花</strong>).
+            </span>
+          </div>
+        )}
 
         {me && (me.flowers.length > 0 || me.melds.length > 0) && (
           <div className="my-exposed-bar">

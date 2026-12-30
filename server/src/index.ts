@@ -108,6 +108,7 @@ io.on('connection', (socket) => {
         discards: [],
         turnSeatIndex: 0,
         turnPhase: 'draw',
+        lastDrawnFlower: null,
         canSelfDrawNow: false,
         lastDrawWasReplacement: false,
         pendingClaim: null,
