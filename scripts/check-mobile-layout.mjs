@@ -173,14 +173,17 @@ try {
   await pages[0].click('button:has-text("Start Game")');
   await pages[0].waitForSelector('.hand-tiles .mj-tile-hand');
 
-  // Have Alex discard 1 tile so discard pond has a tile
+  // Have Alex discard 1 tile so discard pond has a tile and Mom gets the Draw Tile button
   await pages[0].locator('.hand-tiles .mj-tile-hand').first().click();
   await pages[0].waitForTimeout(250);
 
-  const landscapeFailures = await auditViewport(pages[0], 'iphone-landscape', 844, 340, 80);
-  const portraitFailures = await auditViewport(pages[0], 'iphone-portrait', 390, 740, 140);
+  // Audit Mom's view (has Draw Tile button!) across iPhone AND Samsung viewports
+  const iphoneLand = await auditViewport(pages[1], 'iphone-landscape', 844, 340, 80);
+  const iphonePort = await auditViewport(pages[1], 'iphone-portrait', 390, 740, 140);
+  const samsungLand = await auditViewport(pages[1], 'samsung-landscape', 740, 300, 70);
+  const samsungPort = await auditViewport(pages[1], 'samsung-portrait', 360, 640, 120);
 
-  const allFailures = [...landscapeFailures, ...portraitFailures];
+  const allFailures = [...iphoneLand, ...iphonePort, ...samsungLand, ...samsungPort];
   if (allFailures.length > 0) {
     console.error('\nLAYOUT ASSERTIONS FAILED:\n - ' + allFailures.join('\n - '));
     process.exitCode = 1;
