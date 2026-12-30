@@ -291,7 +291,30 @@ describe('HK Mahjong hand evaluator & Faan scoring (scoring.ts)', () => {
     expect(getPayoutAmounts(10)).toEqual({ base: 64, double: 128 });
   });
 
-  it('tracks visible Faan from exposed melds and flowers accurately', () => {
+  it('tracks visible Faan including No Flowers (+1), Mo Lok Dei (+1), exposed melds, and flowers', () => {
+    // Start of round, no flowers, no exposed melds -> No Flowers (+1) + Mo Lok Dei (+1) = 2 Faan
+    expect(
+      calculateVisibleFaan({
+        exposedMelds: [],
+        flowers: [],
+        seatWindIndex: 0,
+        roundWind: 'E',
+        maxFaan: 8,
+      })
+    ).toBe(2);
+
+    // Start of round, 1 non-seat flower, no exposed melds -> Mo Lok Dei (+1) = 1 Faan
+    expect(
+      calculateVisibleFaan({
+        exposedMelds: [],
+        flowers: [t('flowers', 'F2')],
+        seatWindIndex: 0,
+        roundWind: 'E',
+        maxFaan: 8,
+      })
+    ).toBe(1);
+
+    // Exposed melds (loses Mo Lok Dei) + Dragon (+1) + East/East (+2) + matching F1 (+1) = 4 Faan
     const visible = calculateVisibleFaan({
       exposedMelds: [
         makeMeld('pong', [t('dragons', 'R'), t('dragons', 'R'), t('dragons', 'R')]), // +1

@@ -51,10 +51,17 @@ export function calculateVisibleFaan(params: {
   const seatNum = params.seatWindIndex + 1;
   const seatWind = SEAT_WINDS[params.seatWindIndex];
 
-  // Flower points
-  if (params.flowers.length === 8) {
+  // Concealed hand (Mo Lok Dei) while no melds are exposed
+  if (params.exposedMelds.length === 0) {
+    faan += 1;
+  }
+
+  // Flower points (including +1 for No Flowers)
+  if (params.flowers.length === 0) {
+    faan += 1;
+  } else if (params.flowers.length === 8) {
     faan += params.maxFaan;
-  } else if (params.flowers.length > 0) {
+  } else {
     const flowerVals = new Set(params.flowers.map((f) => f.value));
     const hasAllFlowers = ['F1', 'F2', 'F3', 'F4'].every((v) => flowerVals.has(v));
     const hasAllSeasons = ['S1', 'S2', 'S3', 'S4'].every((v) => flowerVals.has(v));
