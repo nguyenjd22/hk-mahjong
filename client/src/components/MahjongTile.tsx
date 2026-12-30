@@ -377,17 +377,27 @@ function renderFlowers(value: string) {
   const meta = FLOWER_META[value] ?? { num: '?', char: '花', color: RED, isSeason: false };
   return (
     <g>
-      <text x={50} y={17} textAnchor="end" fontSize={13} fontWeight={800} fill={meta.color} fontFamily="system-ui, sans-serif">
+      {/* Bold high-contrast corner number badge so 1-4 is easy to read even on mini tiles */}
+      <rect x={5} y={5} width={22} height={22} rx={5} fill={meta.color} />
+      <text
+        x={16}
+        y={22}
+        textAnchor="middle"
+        fontSize={18}
+        fontWeight={900}
+        fill="#ffffff"
+        fontFamily="system-ui, sans-serif"
+      >
         {meta.num}
       </text>
-      {/* Subtle floral/seasonal badge */}
-      <circle cx={30} cy={32} r={10} fill={meta.isSeason ? '#e3f2fd' : '#fdecea'} stroke={meta.color} strokeWidth={1.5} />
-      <circle cx={30} cy={32} r={3.5} fill={GOLD} />
+      {/* Subtle floral/seasonal emblem */}
+      <circle cx={43} cy={17} r={8.5} fill={meta.isSeason ? '#e3f2fd' : '#fdecea'} stroke={meta.color} strokeWidth={1.6} />
+      <circle cx={43} cy={17} r={3} fill={GOLD} />
       <text
         x={30}
-        y={67}
+        y={69}
         textAnchor="middle"
-        fontSize={26}
+        fontSize={32}
         fontWeight={800}
         fill={meta.color}
         fontFamily="'Noto Serif TC', 'Songti SC', Georgia, serif"

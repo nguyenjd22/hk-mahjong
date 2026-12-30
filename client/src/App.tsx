@@ -466,54 +466,53 @@ export function App() {
       {roomState.lastEvent && <div className="event-strip">{roomState.lastEvent}</div>}
 
       <section className="seats-bar">
-        {roomState.players.map((p) => {
-          const active = p.seatIndex === roomState.turnSeatIndex && roomState.turnPhase !== 'claim';
-          return (
-            <div key={p.playerId} className={`seat-pill ${active ? 'seat-active' : ''}`}>
-              <div className="seat-top-row">
-                <span className="wind-badge">
-                  {WIND_LABELS[p.seatWind]} (#{WIND_FLOWER_NUM[p.seatWind]})
-                </span>
-                {p.seatIndex === roomState.dealerSeatIndex && (
-                  <span className="dealer-badge">DEALER</span>
+        {roomState.players
+          .filter((p) => p.playerId !== roomState.myPlayerId)
+          .map((p) => {
+            const active = p.seatIndex === roomState.turnSeatIndex && roomState.turnPhase !== 'claim';
+            return (
+              <div key={p.playerId} className={`seat-pill ${active ? 'seat-active' : ''}`}>
+                <div className="seat-top-row">
+                  <span className="wind-badge">
+                    {WIND_LABELS[p.seatWind]} (#{WIND_FLOWER_NUM[p.seatWind]})
+                  </span>
+                  {p.seatIndex === roomState.dealerSeatIndex && (
+                    <span className="dealer-badge">DEALER</span>
+                  )}
+                </div>
+                <div className="seat-name">{p.name}</div>
+                <div className="seat-stats">
+                  <span className="money-badge">${p.money}</span>
+                  <span className="faan-badge">{p.visibleFaan} Faan</span>
+                  <span className="seat-meta">
+                    {p.handCount} tiles {p.connected ? '🟢' : '🔴'}
+                  </span>
+                </div>
+
+                {p.flowers.length > 0 && (
+                  <div className="seat-extras">
+                    <span className="extras-label">Flowers:</span>
+                    {p.flowers.map((f) => (
+                      <MahjongTile key={f.id} tile={f} size="mini" />
+                    ))}
+                  </div>
+                )}
+
+                {p.melds.length > 0 && (
+                  <div className="seat-extras">
+                    <span className="extras-label">Melds:</span>
+                    {p.melds.map((m, idx) => (
+                      <span key={idx} className="meld-group" title={m.type.toUpperCase()}>
+                        {m.tiles.map((t) => (
+                          <MahjongTile key={t.id} tile={t} size="mini" />
+                        ))}
+                      </span>
+                    ))}
+                  </div>
                 )}
               </div>
-              <div className="seat-name">
-                {p.name}
-                {p.playerId === roomState.myPlayerId ? ' (You)' : ''}
-              </div>
-              <div className="seat-stats">
-                <span className="money-badge">${p.money}</span>
-                <span className="faan-badge">{p.visibleFaan} Faan</span>
-                <span className="seat-meta">
-                  {p.handCount} tiles {p.connected ? '🟢' : '🔴'}
-                </span>
-              </div>
-
-              {p.flowers.length > 0 && (
-                <div className="seat-extras">
-                  <span className="extras-label">Flowers:</span>
-                  {p.flowers.map((f) => (
-                    <MahjongTile key={f.id} tile={f} size="mini" />
-                  ))}
-                </div>
-              )}
-
-              {p.melds.length > 0 && (
-                <div className="seat-extras">
-                  <span className="extras-label">Melds:</span>
-                  {p.melds.map((m, idx) => (
-                    <span key={idx} className="meld-group" title={m.type.toUpperCase()}>
-                      {m.tiles.map((t) => (
-                        <MahjongTile key={t.id} tile={t} size="mini" />
-                      ))}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
+            );
+          })}
       </section>
 
       {claim && (
@@ -580,9 +579,25 @@ export function App() {
         )}
       </main>
 
-      <footer className="hand-area">
+      <footer className={`hand-area ${isMyTurn && roomState.turnPhase !== 'claim' ? 'hand-area-active' : ''}`}>
         <div className="hand-controls">
-          <h3>Your Hand ({roomState.myHand.length}) — Auto-Sorted</h3>
+          <div className="my-seat-header">
+            {me && (
+              <>
+                <span className="wind-badge my-wind-badge">
+                  {WIND_LABELS[me.seatWind]} (#{WIND_FLOWER_NUM[me.seatWind]})
+                </span>
+                {me.seatIndex === roomState.dealerSeatIndex && (
+                  <span className="dealer-badge">DEALER</span>
+                )}
+                <strong>{me.name} (You)</strong>
+                <span className="money-badge">${me.money}</span>
+                <span className="faan-badge">{me.visibleFaan} Faan</span>
+                <span className="seat-meta">({roomState.myHand.length} in hand)</span>
+              </>
+            )}
+          </div>
+
           <div className="hand-actions">
             {roomState.selfDrawWinPreview && (
               <button className="btn-claim btn-win" onClick={() => socket?.emit('declare_win')}>
@@ -594,8 +609,36 @@ export function App() {
                 Draw Tile
               </button>
             )}
+            {isMyTurn && roomState.turnPhase === 'discard' && (
+              <span className="discard-reminder">👆 Click a tile to discard</span>
+            )}
           </div>
         </div>
+
+        {me && (me.flowers.length > 0 || me.melds.length > 0) && (
+          <div className="my-exposed-bar">
+            {me.flowers.length > 0 && (
+              <div className="seat-extras">
+                <span className="extras-label">Your Flowers:</span>
+                {me.flowers.map((f) => (
+                  <MahjongTile key={f.id} tile={f} size="mini" />
+                ))}
+              </div>
+            )}
+            {me.melds.length > 0 && (
+              <div className="seat-extras">
+                <span className="extras-label">Your Melds:</span>
+                {me.melds.map((m, idx) => (
+                  <span key={idx} className="meld-group" title={m.type.toUpperCase()}>
+                    {m.tiles.map((t) => (
+                      <MahjongTile key={t.id} tile={t} size="mini" />
+                    ))}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="hand-tiles">
           {roomState.myHand.map((tile) => {
