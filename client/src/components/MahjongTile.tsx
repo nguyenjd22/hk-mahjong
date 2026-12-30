@@ -413,6 +413,7 @@ export interface MahjongTileProps {
   size?: 'hand' | 'discard' | 'mini';
   clickable?: boolean;
   highlighted?: boolean;
+  goodFlower?: boolean;
   onClick?: () => void;
   title?: string;
 }
@@ -422,6 +423,7 @@ export function MahjongTile({
   size = 'hand',
   clickable = false,
   highlighted = false,
+  goodFlower = false,
   onClick,
   title,
 }: MahjongTileProps) {
@@ -439,7 +441,7 @@ export function MahjongTile({
 
   const className = `mj-tile mj-tile-${size} ${clickable ? 'mj-tile-clickable' : ''} ${
     highlighted ? 'mj-tile-drawn' : ''
-  }`;
+  } ${goodFlower ? 'mj-tile-good-flower' : ''}`;
 
   if (onClick) {
     return (

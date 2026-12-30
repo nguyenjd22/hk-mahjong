@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-import type { ClaimActionType, HouseRules, RoomStateView } from '@hk-mahjong/shared';
+import type { ClaimActionType, HouseRules, RoomStateView, Tile, WindValue } from '@hk-mahjong/shared';
 import { MahjongTile } from './components/MahjongTile';
 
 const WIND_LABELS: Record<string, string> = {
@@ -16,6 +16,21 @@ const WIND_FLOWER_NUM: Record<string, number> = {
   W: 3,
   N: 4,
 };
+
+function isGoodFlower(flower: Tile, seatWind: WindValue | undefined, allFlowers: Tile[]): boolean {
+  if (!seatWind) return false;
+  const seatNum = WIND_FLOWER_NUM[seatWind];
+  if (flower.value === `F${seatNum}` || flower.value === `S${seatNum}`) return true;
+
+  const vals = new Set(allFlowers.map((f) => f.value));
+  if (flower.value.startsWith('F') && ['F1', 'F2', 'F3', 'F4'].every((v) => vals.has(v))) {
+    return true;
+  }
+  if (flower.value.startsWith('S') && ['S1', 'S2', 'S3', 'S4'].every((v) => vals.has(v))) {
+    return true;
+  }
+  return false;
+}
 
 /**
  * Gives each browser tab a stable playerId that survives page refreshes,
@@ -386,9 +401,17 @@ export function App() {
                 </h3>
                 {res.winningFlowers && res.winningFlowers.length > 0 ? (
                   <div className="seat-extras">
-                    {res.winningFlowers.map((f) => (
-                      <MahjongTile key={f.id} tile={f} size="mini" />
-                    ))}
+                    {res.winningFlowers.map((f) => {
+                      const winner = roomState.players.find((p) => p.playerId === res.winnerPlayerId);
+                      return (
+                        <MahjongTile
+                          key={f.id}
+                          tile={f}
+                          size="mini"
+                          goodFlower={isGoodFlower(f, winner?.seatWind, res.winningFlowers!)}
+                        />
+                      );
+                    })}
                   </div>
                 ) : (
                   <p className="muted">None (No Flowers +1 Faan)</p>
@@ -514,7 +537,12 @@ export function App() {
                   <div className="seat-extras">
                     <span className="extras-label">Flowers:</span>
                     {p.flowers.map((f) => (
-                      <MahjongTile key={f.id} tile={f} size="mini" />
+                      <MahjongTile
+                        key={f.id}
+                        tile={f}
+                        size="mini"
+                        goodFlower={isGoodFlower(f, p.seatWind, p.flowers)}
+                      />
                     ))}
                   </div>
                 )}
@@ -666,7 +694,12 @@ export function App() {
               <div className="seat-extras">
                 <span className="extras-label">Your Flowers:</span>
                 {me.flowers.map((f) => (
-                  <MahjongTile key={f.id} tile={f} size="mini" />
+                  <MahjongTile
+                    key={f.id}
+                    tile={f}
+                    size="mini"
+                    goodFlower={isGoodFlower(f, me.seatWind, me.flowers)}
+                  />
                 ))}
               </div>
             )}
