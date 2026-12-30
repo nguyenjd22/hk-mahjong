@@ -1,0 +1,738 @@
+import type {
+  ChowOption,
+  ClaimActionType,
+  ClaimOptionsForPlayer,
+  DiscardEntry,
+  HouseRules,
+  Meld,
+  RoomStateView,
+  RoundResult,
+  ScoreResult,
+  Suit,
+  Tile,
+  WindValue,
+} from '@hk-mahjong/shared';
+import { createFullDeck, shuffle } from './tiles.js';
+import { DEFAULT_HOUSE_RULES, evaluateWinningHand } from './scoring.js';
+
+export interface EnginePlayer {
+  playerId: string;
+  socketId: string | null;
+  name: string;
+  seatIndex: number;
+  connected: boolean;
+  hand: Tile[];
+  flowers: Tile[];
+  melds: Meld[];
+}
+
+export interface EligibleClaim {
+  canWin: boolean;
+  winPreview: ScoreResult | null;
+  canPong: boolean;
+  canKong: boolean;
+  chowOptions: ChowOption[];
+}
+
+export interface ClaimChoice {
+  action: ClaimActionType;
+  chowHandTileIds?: [string, string];
+}
+
+export interface PendingClaim {
+  discardTile: Tile;
+  discarderSeatIndex: number;
+  discarderName: string;
+  /** Map of playerId -> what they are allowed to claim */
+  eligible: Map<string, EligibleClaim>;
+  /** Map of playerId -> the choice they submitted */
+  responses: Map<string, ClaimChoice>;
+}
+
+const WIND_SEQUENCE: WindValue[] = ['E', 'S', 'W', 'N'];
+
+export interface EngineRoom {
+  roomCode: string;
+  phase: 'lobby' | 'playing' | 'round_over';
+  hostPlayerId: string;
+  rules: HouseRules;
+  roundWind: WindValue;
+  dealerSeatIndex: number;
+  players: EnginePlayer[];
+  wall: Tile[];
+  discards: DiscardEntry[];
+  turnSeatIndex: number;
+  turnPhase: 'draw' | 'discard' | 'claim';
+  /** True only when the active player just drew/dealt/kong-replaced (eligible for Self-Draw Win) */
+  canSelfDrawNow: boolean;
+  pendingClaim: PendingClaim | null;
+  roundResult: RoundResult | null;
+  lastEvent: string | null;
+}
+
+export function getSeatWindIndex(room: EngineRoom, seatIndex: number): number {
+  const count = room.players.length || 1;
+  return (seatIndex - room.dealerSeatIndex + count) % count;
+}
+
+export function getSeatWind(room: EngineRoom, seatIndex: number): WindValue {
+  return WIND_SEQUENCE[getSeatWindIndex(room, seatIndex) % 4];
+}
+
+export function createDefaultRules(): HouseRules {
+  return { ...DEFAULT_HOUSE_RULES };
+}
+
+const SUIT_ORDER: Record<Suit, number> = {
+  dots: 0,
+  bamboo: 1,
+  characters: 2,
+  winds: 3,
+  dragons: 4,
+  flowers: 5,
+};
+
+const WIND_ORDER: Record<string, number> = { E: 1, S: 2, W: 3, N: 4 };
+const DRAGON_ORDER: Record<string, number> = { R: 1, G: 2, W: 3 };
+const FLOWER_ORDER: Record<string, number> = {
+  F1: 1,
+  F2: 2,
+  F3: 3,
+  F4: 4,
+  S1: 5,
+  S2: 6,
+  S3: 7,
+  S4: 8,
+};
+
+const SUIT_DISPLAY: Record<Suit, string> = {
+  dots: 'Dots',
+  bamboo: 'Bamboo',
+  characters: 'Char',
+  winds: 'Winds',
+  dragons: 'Dragons',
+  flowers: 'Flowers',
+};
+
+function tileValueRank(tile: Tile): number {
+  switch (tile.suit) {
+    case 'dots':
+    case 'bamboo':
+    case 'characters':
+      return Number(tile.value);
+    case 'winds':
+      return WIND_ORDER[tile.value] ?? 99;
+    case 'dragons':
+      return DRAGON_ORDER[tile.value] ?? 99;
+    case 'flowers':
+      return FLOWER_ORDER[tile.value] ?? 99;
+  }
+}
+
+/**
+ * Sorts tiles into canonical Hong Kong Mahjong order:
+ * Dots (1-9) → Bamboo (1-9) → Characters (1-9) → Winds (E/S/W/N) → Dragons (R/G/W) → Flowers.
+ */
+export function sortHand(tiles: Tile[]): Tile[] {
+  return [...tiles].sort((a, b) => {
+    const suitDiff = SUIT_ORDER[a.suit] - SUIT_ORDER[b.suit];
+    if (suitDiff !== 0) return suitDiff;
+    const valDiff = tileValueRank(a) - tileValueRank(b);
+    if (valDiff !== 0) return valDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export function isSameTileKind(a: Tile, b: Tile): boolean {
+  return a.suit === b.suit && a.value === b.value;
+}
+
+export function isSuitedTile(tile: Tile): boolean {
+  return tile.suit === 'dots' || tile.suit === 'bamboo' || tile.suit === 'characters';
+}
+
+export function updateRules(
+  room: EngineRoom,
+  playerId: string,
+  patch: Partial<HouseRules>
+): { ok: boolean; error?: string } {
+  if (room.phase !== 'lobby') {
+    return { ok: false, error: 'Rules can only be changed in the lobby.' };
+  }
+  if (room.hostPlayerId !== playerId) {
+    return { ok: false, error: 'Only the host can change rules.' };
+  }
+
+  if (patch.minFaan !== undefined) {
+    room.rules.minFaan = Math.max(0, Math.min(patch.minFaan, room.rules.maxFaan));
+  }
+  if (patch.maxFaan !== undefined) {
+    room.rules.maxFaan = Math.max(3, Math.min(patch.maxFaan, 13));
+    if (room.rules.minFaan > room.rules.maxFaan) {
+      room.rules.minFaan = room.rules.maxFaan;
+    }
+  }
+  if (patch.allowSevenPairs !== undefined) {
+    room.rules.allowSevenPairs = Boolean(patch.allowSevenPairs);
+  }
+  if (patch.allowThirteenOrphans !== undefined) {
+    room.rules.allowThirteenOrphans = Boolean(patch.allowThirteenOrphans);
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Moves any Flower/Season tiles out of a player's hand into their public flower tray,
+ * drawing replacement tiles from the back of the wall (repeating if replacements are also flowers).
+ */
+export function replaceFlowersForPlayer(player: EnginePlayer, wall: Tile[]): Tile[] {
+  const collected: Tile[] = [];
+
+  while (true) {
+    const flowerIdx = player.hand.findIndex((t) => t.suit === 'flowers');
+    if (flowerIdx === -1) break;
+
+    const [flower] = player.hand.splice(flowerIdx, 1);
+    player.flowers.push(flower);
+    collected.push(flower);
+
+    if (wall.length > 0) {
+      player.hand.push(wall.pop()!);
+    }
+  }
+
+  player.hand = sortHand(player.hand);
+  player.flowers = sortHand(player.flowers);
+  return collected;
+}
+
+function drawReplacementFromBack(player: EnginePlayer, wall: Tile[]): Tile[] {
+  const flowersDrawn: Tile[] = [];
+  while (wall.length > 0) {
+    const tile = wall.pop()!;
+    if (tile.suit === 'flowers') {
+      player.flowers.push(tile);
+      flowersDrawn.push(tile);
+    } else {
+      player.hand.push(tile);
+      break;
+    }
+  }
+  player.hand = sortHand(player.hand);
+  player.flowers = sortHand(player.flowers);
+  return flowersDrawn;
+}
+
+/**
+ * Computes all distinct Chow (3-tile sequence) combinations a player can form
+ * using the discarded tile plus 2 tiles from their hand.
+ */
+export function getChowOptions(hand: Tile[], discard: Tile): ChowOption[] {
+  if (!isSuitedTile(discard)) return [];
+  const v = Number(discard.value);
+  const patterns: Array<[number, number, [number, number, number]]> = [];
+
+  if (v >= 3) patterns.push([v - 2, v - 1, [v - 2, v - 1, v]]);
+  if (v >= 2 && v <= 8) patterns.push([v - 1, v + 1, [v - 1, v, v + 1]]);
+  if (v <= 7) patterns.push([v + 1, v + 2, [v, v + 1, v + 2]]);
+
+  const options: ChowOption[] = [];
+  for (const [needA, needB, seq] of patterns) {
+    const tileA = hand.find((t) => t.suit === discard.suit && Number(t.value) === needA);
+    const tileB = hand.find((t) => t.suit === discard.suit && Number(t.value) === needB);
+    if (tileA && tileB) {
+      options.push({
+        handTileIds: [tileA.id, tileB.id],
+        label: `${seq.join('-')} ${SUIT_DISPLAY[discard.suit]}`,
+      });
+    }
+  }
+  return options;
+}
+
+export function getSelfDrawWinPreview(room: EngineRoom, player: EnginePlayer): ScoreResult | null {
+  if (
+    room.phase !== 'playing' ||
+    room.turnPhase !== 'discard' ||
+    room.turnSeatIndex !== player.seatIndex ||
+    !room.canSelfDrawNow
+  ) {
+    return null;
+  }
+
+  return evaluateWinningHand({
+    concealedTiles: player.hand,
+    exposedMelds: player.melds,
+    flowers: player.flowers,
+    seatIndex: getSeatWindIndex(room, player.seatIndex),
+    roundWind: room.roundWind,
+    isSelfDraw: true,
+    rules: room.rules,
+  });
+}
+
+export function getEligibleClaims(
+  room: EngineRoom,
+  discarderSeatIndex: number,
+  discardTile: Tile
+): Map<string, EligibleClaim> {
+  const eligible = new Map<string, EligibleClaim>();
+  const nextSeatIndex = (discarderSeatIndex + 1) % room.players.length;
+
+  for (const player of room.players) {
+    if (player.seatIndex === discarderSeatIndex) continue;
+
+    const winPreview = evaluateWinningHand({
+      concealedTiles: [...player.hand, discardTile],
+      exposedMelds: player.melds,
+      flowers: player.flowers,
+      seatIndex: getSeatWindIndex(room, player.seatIndex),
+      roundWind: room.roundWind,
+      isSelfDraw: false,
+      rules: room.rules,
+    });
+    const canWin = winPreview !== null;
+
+    const matchingCount = player.hand.filter((t) => isSameTileKind(t, discardTile)).length;
+    const canPong = matchingCount >= 2;
+    const canKong = matchingCount >= 3;
+    const chowOptions =
+      player.seatIndex === nextSeatIndex ? getChowOptions(player.hand, discardTile) : [];
+
+    if (canWin || canPong || canKong || chowOptions.length > 0) {
+      eligible.set(player.playerId, { canWin, winPreview, canPong, canKong, chowOptions });
+    }
+  }
+
+  return eligible;
+}
+
+export function startGame(room: EngineRoom, customWall?: Tile[]): { ok: boolean; error?: string } {
+  if (room.players.length < 2) {
+    return { ok: false, error: 'Need at least 2 players to start.' };
+  }
+
+  // Rotate dealer if starting a new round after a non-dealer won
+  if (room.phase === 'round_over' && room.roundResult?.type === 'win') {
+    const winner = room.players.find((p) => p.playerId === room.roundResult?.winnerPlayerId);
+    if (winner && winner.seatIndex !== room.dealerSeatIndex) {
+      room.dealerSeatIndex = (room.dealerSeatIndex + 1) % room.players.length;
+      if (room.dealerSeatIndex === 0) {
+        const nextWindIdx = (WIND_SEQUENCE.indexOf(room.roundWind) + 1) % WIND_SEQUENCE.length;
+        room.roundWind = WIND_SEQUENCE[nextWindIdx];
+      }
+    }
+  }
+
+  room.wall = customWall ? [...customWall] : shuffle(createFullDeck());
+  room.discards = [];
+  room.phase = 'playing';
+  room.turnSeatIndex = room.dealerSeatIndex;
+  room.turnPhase = 'discard';
+  room.canSelfDrawNow = true;
+  room.pendingClaim = null;
+  room.roundResult = null;
+
+  for (const player of room.players) {
+    player.flowers = [];
+    player.melds = [];
+    const count = player.seatIndex === room.dealerSeatIndex ? 14 : 13;
+    player.hand = room.wall.splice(0, count);
+  }
+
+  for (const player of room.players) {
+    replaceFlowersForPlayer(player, room.wall);
+  }
+
+  const dealer = room.players.find((p) => p.seatIndex === room.dealerSeatIndex)!;
+  room.lastEvent = `Round started (${room.roundWind} Round) — ${dealer.name} (East/Dealer) to discard`;
+  return { ok: true };
+}
+
+export function drawTile(
+  room: EngineRoom,
+  playerId: string
+): { ok: boolean; error?: string; drawn?: Tile; flowersDrawn?: Tile[] } {
+  if (room.phase !== 'playing' || room.turnPhase !== 'draw') {
+    return { ok: false, error: 'Not in draw phase.' };
+  }
+  const player = room.players.find((p) => p.playerId === playerId);
+  if (!player || player.seatIndex !== room.turnSeatIndex) {
+    return { ok: false, error: 'Not your turn.' };
+  }
+  if (room.wall.length === 0) {
+    room.phase = 'round_over';
+    room.roundResult = { type: 'draw' };
+    room.lastEvent = 'Wall exhausted — Draw round (Lau Guk)';
+    return { ok: true };
+  }
+
+  const flowersDrawn: Tile[] = [];
+  let drawn: Tile | undefined;
+
+  const first = room.wall.shift()!;
+  if (first.suit === 'flowers') {
+    player.flowers.push(first);
+    flowersDrawn.push(first);
+    while (room.wall.length > 0) {
+      const rep = room.wall.pop()!;
+      if (rep.suit === 'flowers') {
+        player.flowers.push(rep);
+        flowersDrawn.push(rep);
+      } else {
+        drawn = rep;
+        player.hand.push(rep);
+        break;
+      }
+    }
+  } else {
+    drawn = first;
+    player.hand.push(first);
+  }
+
+  player.hand = sortHand(player.hand);
+  player.flowers = sortHand(player.flowers);
+
+  // If the wall ran out while replacing a flower, end in a draw
+  if (!drawn) {
+    room.phase = 'round_over';
+    room.roundResult = { type: 'draw' };
+    room.lastEvent = 'Wall exhausted — Draw round (Lau Guk)';
+    return { ok: true, flowersDrawn };
+  }
+
+  room.turnPhase = 'discard';
+  room.canSelfDrawNow = true;
+
+  if (flowersDrawn.length > 0) {
+    room.lastEvent = `${player.name} drew ${flowersDrawn.length} flower(s) and replaced from the wall`;
+  }
+
+  return { ok: true, drawn, flowersDrawn };
+}
+
+export function declareSelfDrawWin(
+  room: EngineRoom,
+  playerId: string
+): { ok: boolean; error?: string; score?: ScoreResult } {
+  if (room.phase !== 'playing' || room.turnPhase !== 'discard' || !room.canSelfDrawNow) {
+    return { ok: false, error: 'Cannot declare self-draw win right now.' };
+  }
+  const player = room.players.find((p) => p.playerId === playerId);
+  if (!player || player.seatIndex !== room.turnSeatIndex) {
+    return { ok: false, error: 'Not your turn.' };
+  }
+
+  const score = getSelfDrawWinPreview(room, player);
+  if (!score) {
+    return { ok: false, error: 'Hand is not a valid winning hand.' };
+  }
+
+  room.phase = 'round_over';
+  room.pendingClaim = null;
+  room.canSelfDrawNow = false;
+  room.roundResult = {
+    type: 'win',
+    winnerPlayerId: player.playerId,
+    winnerName: player.name,
+    winType: 'self_draw',
+    winningHand: sortHand(player.hand),
+    winningMelds: player.melds,
+    winningFlowers: player.flowers,
+    score,
+  };
+  room.lastEvent = `${player.name} won by Self-Draw (${score.cappedFaan} Faan)!`;
+
+  return { ok: true, score };
+}
+
+export function discardTile(
+  room: EngineRoom,
+  playerId: string,
+  tileId: string
+): { ok: boolean; error?: string; discarded?: Tile } {
+  if (room.phase !== 'playing' || room.turnPhase !== 'discard') {
+    return { ok: false, error: 'Not in discard phase.' };
+  }
+  const player = room.players.find((p) => p.playerId === playerId);
+  if (!player || player.seatIndex !== room.turnSeatIndex) {
+    return { ok: false, error: 'Not your turn.' };
+  }
+
+  const idx = player.hand.findIndex((t) => t.id === tileId);
+  if (idx === -1) {
+    return { ok: false, error: 'Tile not found in hand.' };
+  }
+
+  const [discarded] = player.hand.splice(idx, 1);
+  player.hand = sortHand(player.hand);
+  room.canSelfDrawNow = false;
+
+  room.discards.push({
+    tile: discarded,
+    playerId: player.playerId,
+    playerName: player.name,
+  });
+
+  const eligible = getEligibleClaims(room, player.seatIndex, discarded);
+  if (eligible.size > 0) {
+    room.turnPhase = 'claim';
+    room.pendingClaim = {
+      discardTile: discarded,
+      discarderSeatIndex: player.seatIndex,
+      discarderName: player.name,
+      eligible,
+      responses: new Map(),
+    };
+    room.lastEvent = `${player.name} discarded ${discarded.label}`;
+  } else if (room.wall.length === 0) {
+    room.phase = 'round_over';
+    room.roundResult = { type: 'draw' };
+    room.pendingClaim = null;
+    room.lastEvent = 'Wall exhausted — Draw round (Lau Guk)';
+  } else {
+    room.turnSeatIndex = (player.seatIndex + 1) % room.players.length;
+    room.turnPhase = 'draw';
+    room.pendingClaim = null;
+    room.lastEvent = `${player.name} discarded ${discarded.label}`;
+  }
+
+  return { ok: true, discarded };
+}
+
+const CLAIM_PRIORITY: Record<ClaimActionType, number> = {
+  pass: 0,
+  chow: 1,
+  pong: 2,
+  kong: 3,
+  win: 4,
+};
+
+function maxPossiblePriority(elig: EligibleClaim): number {
+  if (elig.canWin) return 4;
+  if (elig.canKong) return 3;
+  if (elig.canPong) return 2;
+  if (elig.chowOptions.length > 0) return 1;
+  return 0;
+}
+
+function seatDistance(fromSeat: number, targetSeat: number, totalPlayers: number): number {
+  return (targetSeat - fromSeat + totalPlayers) % totalPlayers;
+}
+
+export function submitClaim(
+  room: EngineRoom,
+  playerId: string,
+  action: ClaimActionType,
+  chowHandTileIds?: [string, string]
+): { ok: boolean; error?: string; resolved?: boolean } {
+  if (room.phase !== 'playing' || room.turnPhase !== 'claim' || !room.pendingClaim) {
+    return { ok: false, error: 'No active claim window.' };
+  }
+
+  const pending = room.pendingClaim;
+  const eligibility = pending.eligible.get(playerId);
+  if (!eligibility) {
+    return { ok: false, error: 'You are not eligible to claim this tile.' };
+  }
+  if (pending.responses.has(playerId)) {
+    return { ok: false, error: 'You already responded to this claim.' };
+  }
+
+  if (action === 'win' && !eligibility.canWin) {
+    return { ok: false, error: 'Cannot Win on this tile.' };
+  }
+  if (action === 'pong' && !eligibility.canPong) {
+    return { ok: false, error: 'Cannot Pong this tile.' };
+  }
+  if (action === 'kong' && !eligibility.canKong) {
+    return { ok: false, error: 'Cannot Kong this tile.' };
+  }
+  if (action === 'chow') {
+    const valid =
+      chowHandTileIds &&
+      eligibility.chowOptions.some(
+        (opt) =>
+          opt.handTileIds[0] === chowHandTileIds[0] &&
+          opt.handTileIds[1] === chowHandTileIds[1]
+      );
+    if (!valid) {
+      return { ok: false, error: 'Invalid Chow selection.' };
+    }
+  }
+
+  pending.responses.set(playerId, { action, chowHandTileIds });
+
+  // Find current best submitted non-pass claim (breaking Win ties by seat order after discarder)
+  let bestId: string | null = null;
+  let bestChoice: ClaimChoice | null = null;
+  let bestDist = Infinity;
+
+  for (const [pid, choice] of pending.responses.entries()) {
+    if (choice.action === 'pass') continue;
+    const p = room.players.find((pl) => pl.playerId === pid)!;
+    const dist = seatDistance(pending.discarderSeatIndex, p.seatIndex, room.players.length);
+    const prio = CLAIM_PRIORITY[choice.action];
+    const bestPrio = bestChoice ? CLAIM_PRIORITY[bestChoice.action] : 0;
+
+    if (prio > bestPrio || (prio === bestPrio && dist < bestDist)) {
+      bestId = pid;
+      bestChoice = choice;
+      bestDist = dist;
+    }
+  }
+
+  // Check if any un-responded player could still beat the current best claim
+  const allResponded = pending.responses.size === pending.eligible.size;
+  if (!allResponded) {
+    const currentBestPrio = bestChoice ? CLAIM_PRIORITY[bestChoice.action] : 0;
+    for (const [pid, elig] of pending.eligible.entries()) {
+      if (pending.responses.has(pid)) continue;
+      const maxPrio = maxPossiblePriority(elig);
+      const p = room.players.find((pl) => pl.playerId === pid)!;
+      const dist = seatDistance(pending.discarderSeatIndex, p.seatIndex, room.players.length);
+      if (maxPrio > currentBestPrio || (maxPrio === 4 && currentBestPrio === 4 && dist < bestDist)) {
+        return { ok: true, resolved: false };
+      }
+    }
+  }
+
+  if (!bestId || !bestChoice) {
+    // Everyone passed → advance turn (or end in draw if wall is empty)
+    room.pendingClaim = null;
+    if (room.wall.length === 0) {
+      room.phase = 'round_over';
+      room.roundResult = { type: 'draw' };
+      room.lastEvent = 'Wall exhausted — Draw round (Lau Guk)';
+    } else {
+      room.turnSeatIndex = (pending.discarderSeatIndex + 1) % room.players.length;
+      room.turnPhase = 'draw';
+    }
+    return { ok: true, resolved: true };
+  }
+
+  const claimer = room.players.find((p) => p.playerId === bestId)!;
+  const claimedEntry = room.discards.pop()!;
+  const claimedTile = claimedEntry.tile;
+
+  // Handle Discard Win
+  if (bestChoice.action === 'win') {
+    const winningHand = sortHand([...claimer.hand, claimedTile]);
+    const score = pending.eligible.get(bestId)!.winPreview!;
+    claimer.hand = winningHand;
+
+    room.phase = 'round_over';
+    room.pendingClaim = null;
+    room.canSelfDrawNow = false;
+    room.roundResult = {
+      type: 'win',
+      winnerPlayerId: claimer.playerId,
+      winnerName: claimer.name,
+      winType: 'discard',
+      discarderName: pending.discarderName,
+      winningTile: claimedTile,
+      winningHand,
+      winningMelds: claimer.melds,
+      winningFlowers: claimer.flowers,
+      score,
+    };
+    room.lastEvent = `${claimer.name} won off ${pending.discarderName}'s ${claimedTile.label} (${score.cappedFaan} Faan)!`;
+    return { ok: true, resolved: true };
+  }
+
+  // Handle Chow / Pong / Open Kong
+  const takenFromHand: Tile[] = [];
+  if (bestChoice.action === 'pong' || bestChoice.action === 'kong') {
+    const needed = bestChoice.action === 'kong' ? 3 : 2;
+    for (let i = 0; i < needed; i++) {
+      const idx = claimer.hand.findIndex((t) => isSameTileKind(t, claimedTile));
+      takenFromHand.push(claimer.hand.splice(idx, 1)[0]);
+    }
+  } else if (bestChoice.action === 'chow' && bestChoice.chowHandTileIds) {
+    for (const id of bestChoice.chowHandTileIds) {
+      const idx = claimer.hand.findIndex((t) => t.id === id);
+      takenFromHand.push(claimer.hand.splice(idx, 1)[0]);
+    }
+  }
+
+  const meld: Meld = {
+    type: bestChoice.action as 'chow' | 'pong' | 'kong',
+    tiles: sortHand([...takenFromHand, claimedTile]),
+    fromSeatIndex: pending.discarderSeatIndex,
+  };
+  claimer.melds.push(meld);
+
+  if (bestChoice.action === 'kong') {
+    drawReplacementFromBack(claimer, room.wall);
+    room.canSelfDrawNow = true;
+  } else {
+    claimer.hand = sortHand(claimer.hand);
+    room.canSelfDrawNow = false;
+  }
+
+  room.turnSeatIndex = claimer.seatIndex;
+  room.turnPhase = 'discard';
+  room.pendingClaim = null;
+  const actionLabel =
+    bestChoice.action === 'kong' ? 'Kong' : bestChoice.action === 'pong' ? 'Pong' : 'Chow';
+  room.lastEvent = `${claimer.name} claimed ${actionLabel} on ${claimedTile.label}`;
+
+  return { ok: true, resolved: true };
+}
+
+/**
+ * Builds a filtered view of the room for one specific player.
+ * Each player only receives their own hidden hand, claim options, and self-draw win preview.
+ */
+export function buildViewForPlayer(room: EngineRoom, playerId: string): RoomStateView {
+  const me = room.players.find((p) => p.playerId === playerId);
+
+  let myClaimOptions: ClaimOptionsForPlayer | null = null;
+  if (room.phase === 'playing' && room.turnPhase === 'claim' && room.pendingClaim) {
+    const elig = room.pendingClaim.eligible.get(playerId);
+    if (elig) {
+      myClaimOptions = {
+        discardTile: room.pendingClaim.discardTile,
+        fromPlayerName: room.pendingClaim.discarderName,
+        canWin: elig.canWin,
+        winPreview: elig.winPreview,
+        canPong: elig.canPong,
+        canKong: elig.canKong,
+        chowOptions: elig.chowOptions,
+        hasResponded: room.pendingClaim.responses.has(playerId),
+      };
+    }
+  }
+
+  const selfDrawWinPreview = me ? getSelfDrawWinPreview(room, me) : null;
+
+  return {
+    roomCode: room.roomCode,
+    phase: room.phase,
+    hostPlayerId: room.hostPlayerId,
+    rules: room.rules,
+    roundWind: room.roundWind,
+    dealerSeatIndex: room.dealerSeatIndex,
+    players: room.players.map((p) => ({
+      playerId: p.playerId,
+      name: p.name,
+      seatIndex: p.seatIndex,
+      seatWind: getSeatWind(room, p.seatIndex),
+      connected: p.connected,
+      handCount: p.hand.length,
+      flowers: p.flowers,
+      melds: p.melds,
+    })),
+    myPlayerId: playerId,
+    myHand: me ? me.hand : [],
+    turnSeatIndex: room.turnSeatIndex,
+    turnPhase: room.turnPhase,
+    wallRemaining: room.wall.length,
+    discards: room.discards,
+    myClaimOptions,
+    selfDrawWinPreview,
+    roundResult: room.roundResult,
+    lastEvent: room.lastEvent,
+  };
+}

@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-import type { RoomStateView } from '@hk-mahjong/shared';
+import type { ClaimActionType, HouseRules, RoomStateView } from '@hk-mahjong/shared';
 
-const SEAT_WINDS = ['East 东', 'South 南', 'West 西', 'North 北'];
+const WIND_LABELS: Record<string, string> = {
+  E: 'East 东',
+  S: 'South 南',
+  W: 'West 西',
+  N: 'North 北',
+};
 
 /**
  * Gives each browser tab a stable playerId that survives page refreshes,
@@ -84,6 +89,14 @@ export function App() {
     setTimeout(() => setCopied(false), 1800);
   };
 
+  const handleClaim = (action: ClaimActionType, chowHandTileIds?: [string, string]) => {
+    socket?.emit('submit_claim', { action, chowHandTileIds });
+  };
+
+  const handleUpdateRules = (patch: Partial<HouseRules>) => {
+    socket?.emit('update_rules', patch);
+  };
+
   // 1) Home screen: Create or Join a room
   if (!roomState) {
     return (
@@ -91,7 +104,7 @@ export function App() {
         <div className="card">
           <h1>🀄 HK Mahjong</h1>
           <p className="subtitle">
-            Stage 1 Prototype &bull; Server:{' '}
+            HK Old Style &bull; Server:{' '}
             <span className={connected ? 'status-ok' : 'status-bad'}>
               {connected ? 'Connected' : 'Disconnected'}
             </span>
@@ -164,7 +177,7 @@ export function App() {
             {roomState.players.map((p) => (
               <li key={p.playerId}>
                 <span>
-                  <strong>{SEAT_WINDS[p.seatIndex]}</strong> — {p.name}
+                  <strong>{WIND_LABELS[p.seatWind]}</strong> — {p.name}
                   {p.playerId === roomState.myPlayerId ? ' (You)' : ''}
                 </span>
                 <span className={p.connected ? 'status-ok' : 'status-bad'}>
@@ -173,6 +186,77 @@ export function App() {
               </li>
             ))}
           </ul>
+
+          <div className="rules-box">
+            <h3>House Rules {!isHost && <span className="muted">(Host controls)</span>}</h3>
+
+            <div className="rule-row">
+              <span>Min Faan to Win</span>
+              <div className="rule-toggle">
+                <button
+                  className={roomState.rules.minFaan === 0 ? 'pill-active' : 'pill'}
+                  disabled={!isHost}
+                  onClick={() => handleUpdateRules({ minFaan: 0 })}
+                >
+                  0 (Any)
+                </button>
+                <button
+                  className={roomState.rules.minFaan === 1 ? 'pill-active' : 'pill'}
+                  disabled={!isHost}
+                  onClick={() => handleUpdateRules({ minFaan: 1 })}
+                >
+                  1 Faan
+                </button>
+                <button
+                  className={roomState.rules.minFaan === 3 ? 'pill-active' : 'pill'}
+                  disabled={!isHost}
+                  onClick={() => handleUpdateRules({ minFaan: 3 })}
+                >
+                  3 Faan
+                </button>
+              </div>
+            </div>
+
+            <div className="rule-row">
+              <span>Max Faan Cap</span>
+              <div className="rule-toggle">
+                <button
+                  className={roomState.rules.maxFaan === 8 ? 'pill-active' : 'pill'}
+                  disabled={!isHost}
+                  onClick={() => handleUpdateRules({ maxFaan: 8 })}
+                >
+                  8 Faan
+                </button>
+                <button
+                  className={roomState.rules.maxFaan === 10 ? 'pill-active' : 'pill'}
+                  disabled={!isHost}
+                  onClick={() => handleUpdateRules({ maxFaan: 10 })}
+                >
+                  10 Faan
+                </button>
+              </div>
+            </div>
+
+            <label className="rule-check">
+              <input
+                type="checkbox"
+                checked={roomState.rules.allowSevenPairs}
+                disabled={!isHost}
+                onChange={(e) => handleUpdateRules({ allowSevenPairs: e.target.checked })}
+              />
+              <span>Allow Seven Pairs (4 Faan)</span>
+            </label>
+
+            <label className="rule-check">
+              <input
+                type="checkbox"
+                checked={roomState.rules.allowThirteenOrphans}
+                disabled={!isHost}
+                onChange={(e) => handleUpdateRules({ allowThirteenOrphans: e.target.checked })}
+              />
+              <span>Allow 13 Orphans (Limit)</span>
+            </label>
+          </div>
 
           {isHost ? (
             <button
@@ -192,15 +276,105 @@ export function App() {
     );
   }
 
-  // 3) Table screen: Live draw & discard loop
+  // 3) Round Over screen: Show winning hand + Faan breakdown
+  if (roomState.phase === 'round_over' && roomState.roundResult) {
+    const res = roomState.roundResult;
+    return (
+      <div className="page">
+        <div className="card card-wide">
+          {res.type === 'draw' ? (
+            <>
+              <h1>Draw Round (Lau Guk)</h1>
+              <p className="subtitle">The wall ran out of tiles with no winner.</p>
+            </>
+          ) : (
+            <>
+              <h1>🏆 {res.winnerName} Wins!</h1>
+              <p className="subtitle">
+                {res.winType === 'self_draw'
+                  ? 'Self-Draw (Ji Mo)'
+                  : `Won off ${res.discarderName}'s ${res.winningTile?.label ?? ''}`}{' '}
+                &bull; <strong>{res.score?.cappedFaan} Faan</strong>
+                {res.score && res.score.totalFaan > res.score.cappedFaan
+                  ? ` (capped from ${res.score.totalFaan})`
+                  : ''}
+              </p>
+
+              {res.winningHand && (
+                <div className="win-section">
+                  <h3>Winning Hand</h3>
+                  <div className="hand-tiles">
+                    {res.winningHand.map((tile) => (
+                      <div key={tile.id} className="tile tile-discard">
+                        <span className="tile-symbol">{tile.symbol}</span>
+                        <span className="tile-label">{tile.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {res.winningMelds && res.winningMelds.length > 0 && (
+                <div className="win-section">
+                  <h3>Exposed Melds</h3>
+                  <div className="seat-extras">
+                    {res.winningMelds.map((m, idx) => (
+                      <span key={idx} className="meld-group">
+                        {m.tiles.map((t) => (
+                          <span key={t.id} className="mini-tile" title={t.label}>
+                            {t.symbol}
+                          </span>
+                        ))}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {res.score && (
+                <div className="win-section">
+                  <h3>Faan Breakdown</h3>
+                  <ul className="faan-list">
+                    {res.score.breakdown.map((item, idx) => (
+                      <li key={idx}>
+                        <span>{item.name}</span>
+                        <strong>+{item.faan} Faan</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
+
+          {isHost ? (
+            <button className="btn-primary" onClick={() => socket?.emit('start_game')}>
+              Deal Next Round
+            </button>
+          ) : (
+            <p className="subtitle">Waiting for host to deal the next round...</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // 4) Table screen: Live game with Flowers, Melds, and Claim Window
+  const claim = roomState.myClaimOptions;
+
   return (
     <div className="table-page">
       <header className="table-header">
         <div>
-          <strong>Room {roomState.roomCode}</strong> &bull; Wall: {roomState.wallRemaining} tiles left
+          <strong>Room {roomState.roomCode}</strong> &bull; {WIND_LABELS[roomState.roundWind]} Round &bull; Wall: {roomState.wallRemaining} tiles left
+          {roomState.lastEvent && <span className="last-event"> &bull; {roomState.lastEvent}</span>}
         </div>
         <div className="turn-banner">
-          {isMyTurn ? (
+          {roomState.turnPhase === 'claim' ? (
+            <strong>
+              {claim ? 'Claim window — choose an action!' : 'Waiting for claim responses...'}
+            </strong>
+          ) : isMyTurn ? (
             <strong>
               Your Turn — {roomState.turnPhase === 'draw' ? 'Draw a tile' : 'Click a tile to discard'}
             </strong>
@@ -214,10 +388,13 @@ export function App() {
 
       <section className="seats-bar">
         {roomState.players.map((p) => {
-          const active = p.seatIndex === roomState.turnSeatIndex;
+          const active = p.seatIndex === roomState.turnSeatIndex && roomState.turnPhase !== 'claim';
           return (
             <div key={p.playerId} className={`seat-pill ${active ? 'seat-active' : ''}`}>
-              <div className="seat-wind">{SEAT_WINDS[p.seatIndex]}</div>
+              <div className="seat-wind">
+                {WIND_LABELS[p.seatWind]}
+                {p.seatIndex === roomState.dealerSeatIndex ? ' • Dealer' : ''}
+              </div>
               <div className="seat-name">
                 {p.name}
                 {p.playerId === roomState.myPlayerId ? ' (You)' : ''}
@@ -225,10 +402,82 @@ export function App() {
               <div className="seat-meta">
                 {p.handCount} tiles &bull; {p.connected ? '🟢' : '🔴'}
               </div>
+
+              {p.flowers.length > 0 && (
+                <div className="seat-extras">
+                  <span className="extras-label">Flowers:</span>
+                  {p.flowers.map((f) => (
+                    <span key={f.id} className="mini-tile" title={f.label}>
+                      {f.symbol}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {p.melds.length > 0 && (
+                <div className="seat-extras">
+                  <span className="extras-label">Melds:</span>
+                  {p.melds.map((m, idx) => (
+                    <span key={idx} className="meld-group" title={m.type.toUpperCase()}>
+                      {m.tiles.map((t) => (
+                        <span key={t.id} className="mini-tile" title={t.label}>
+                          {t.symbol}
+                        </span>
+                      ))}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           );
         })}
       </section>
+
+      {claim && (
+        <section className="claim-bar">
+          <div className="claim-info">
+            <span className="claim-tile-preview">{claim.discardTile.symbol}</span>
+            <div>
+              <strong>{claim.fromPlayerName}</strong> discarded{' '}
+              <strong>{claim.discardTile.label}</strong>
+            </div>
+          </div>
+
+          {claim.hasResponded ? (
+            <div className="muted">Choice submitted — waiting for other players...</div>
+          ) : (
+            <div className="claim-buttons">
+              {claim.canWin && (
+                <button className="btn-claim btn-win" onClick={() => handleClaim('win')}>
+                  Win! ({claim.winPreview?.cappedFaan ?? 0} Faan)
+                </button>
+              )}
+              {claim.canKong && (
+                <button className="btn-claim btn-kong" onClick={() => handleClaim('kong')}>
+                  Kong!
+                </button>
+              )}
+              {claim.canPong && (
+                <button className="btn-claim btn-pong" onClick={() => handleClaim('pong')}>
+                  Pong!
+                </button>
+              )}
+              {claim.chowOptions.map((opt) => (
+                <button
+                  key={opt.handTileIds.join('+')}
+                  className="btn-claim btn-chow"
+                  onClick={() => handleClaim('chow', opt.handTileIds)}
+                >
+                  Chow ({opt.label})
+                </button>
+              ))}
+              <button className="btn-secondary" onClick={() => handleClaim('pass')}>
+                Pass
+              </button>
+            </div>
+          )}
+        </section>
+      )}
 
       <main className="discard-pond">
         <h3>Discard Pond ({roomState.discards.length})</h3>
@@ -237,7 +486,11 @@ export function App() {
         ) : (
           <div className="tile-grid">
             {roomState.discards.map((d, idx) => (
-              <div key={`${d.tile.id}-${idx}`} className="tile tile-discard" title={`${d.tile.label} by ${d.playerName}`}>
+              <div
+                key={`${d.tile.id}-${idx}`}
+                className="tile tile-discard"
+                title={`${d.tile.label} by ${d.playerName}`}
+              >
                 <span className="tile-symbol">{d.tile.symbol}</span>
                 <span className="tile-label">{d.tile.label}</span>
               </div>
@@ -248,12 +501,19 @@ export function App() {
 
       <footer className="hand-area">
         <div className="hand-controls">
-          <h3>Your Hand ({roomState.myHand.length})</h3>
-          {isMyTurn && roomState.turnPhase === 'draw' && (
-            <button className="btn-primary" onClick={() => socket?.emit('draw_tile')}>
-              Draw Tile
-            </button>
-          )}
+          <h3>Your Hand ({roomState.myHand.length}) — Auto-Sorted</h3>
+          <div className="hand-actions">
+            {roomState.selfDrawWinPreview && (
+              <button className="btn-claim btn-win" onClick={() => socket?.emit('declare_win')}>
+                Win! Self-Draw ({roomState.selfDrawWinPreview.cappedFaan} Faan)
+              </button>
+            )}
+            {isMyTurn && roomState.turnPhase === 'draw' && (
+              <button className="btn-primary" onClick={() => socket?.emit('draw_tile')}>
+                Draw Tile
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="hand-tiles">

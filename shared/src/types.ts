@@ -1,5 +1,7 @@
 export type Suit = 'dots' | 'bamboo' | 'characters' | 'winds' | 'dragons' | 'flowers';
 
+export type WindValue = 'E' | 'S' | 'W' | 'N';
+
 export interface Tile {
   id: string;        // Unique ID per physical tile instance (e.g. "dots-5-0")
   suit: Suit;
@@ -8,12 +10,62 @@ export interface Tile {
   symbol: string;    // Unicode mahjong glyph or short badge
 }
 
+export type MeldType = 'chow' | 'pong' | 'kong';
+
+export interface Meld {
+  type: MeldType;
+  tiles: Tile[];
+  fromSeatIndex: number;
+}
+
+export interface HouseRules {
+  minFaan: number;               // e.g. 0 or 3
+  maxFaan: number;               // e.g. 8 or 10
+  allowSevenPairs: boolean;      // 7 pairs = 4 faan
+  allowThirteenOrphans: boolean; // 13 orphans = maxFaan
+}
+
+export interface FaanItem {
+  name: string;
+  faan: number;
+}
+
+export interface ScoreResult {
+  totalFaan: number;
+  cappedFaan: number;
+  breakdown: FaanItem[];
+}
+
+export type ClaimActionType = 'pass' | 'chow' | 'pong' | 'kong' | 'win';
+
+export interface ChowOption {
+  /** The 2 tile IDs from the player's hand that combine with the discard */
+  handTileIds: [string, string];
+  /** Human-readable preview, e.g. "3-4-5 Dots" */
+  label: string;
+}
+
+export interface ClaimOptionsForPlayer {
+  discardTile: Tile;
+  fromPlayerName: string;
+  canWin: boolean;
+  winPreview: ScoreResult | null;
+  canPong: boolean;
+  canKong: boolean;
+  chowOptions: ChowOption[];
+  /** True once this player has already submitted their choice for the current discard */
+  hasResponded: boolean;
+}
+
 export interface PublicPlayer {
   playerId: string;
   name: string;
-  seatIndex: number; // 0=East, 1=South, 2=West, 3=North
+  seatIndex: number;   // Physical seat around the table (0..3)
+  seatWind: WindValue; // Rotating wind relative to current dealer (E/S/W/N)
   connected: boolean;
-  handCount: number; // Other players only see how many tiles you hold, never which ones
+  handCount: number;   // Other players only see how many tiles you hold, never which ones
+  flowers: Tile[];     // Publicly displayed bonus flower/season tiles
+  melds: Meld[];       // Publicly exposed Chow/Pong/Kong melds
 }
 
 export interface DiscardEntry {
@@ -22,15 +74,39 @@ export interface DiscardEntry {
   playerName: string;
 }
 
+export interface RoundResult {
+  type: 'win' | 'draw';
+  winnerPlayerId?: string;
+  winnerName?: string;
+  winType?: 'self_draw' | 'discard';
+  discarderName?: string;
+  winningTile?: Tile;
+  winningHand?: Tile[];
+  winningMelds?: Meld[];
+  winningFlowers?: Tile[];
+  score?: ScoreResult;
+}
+
 export interface RoomStateView {
   roomCode: string;
-  phase: 'lobby' | 'playing';
+  phase: 'lobby' | 'playing' | 'round_over';
   hostPlayerId: string;
+  rules: HouseRules;
+  roundWind: WindValue;
+  dealerSeatIndex: number;
   players: PublicPlayer[];
   myPlayerId: string;
-  myHand: Tile[];             // Private: only sent to the owning player
+  myHand: Tile[];             // Private: only sent to the owning player (auto-sorted)
   turnSeatIndex: number;      // Which seat's turn it is
-  turnPhase: 'draw' | 'discard';
+  turnPhase: 'draw' | 'discard' | 'claim';
   wallRemaining: number;
   discards: DiscardEntry[];
+  /** Present only when turnPhase === 'claim' and THIS player is eligible to claim */
+  myClaimOptions: ClaimOptionsForPlayer | null;
+  /** Non-null when it's your discard turn after a draw/deal and your hand is a valid win */
+  selfDrawWinPreview: ScoreResult | null;
+  /** Populated when phase === 'round_over' */
+  roundResult: RoundResult | null;
+  /** Short status message describing the last notable event */
+  lastEvent: string | null;
 }

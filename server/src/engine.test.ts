@@ -1,0 +1,443 @@
+import { describe, it, expect } from 'vitest';
+import type { Suit, Tile } from '@hk-mahjong/shared';
+import {
+  buildViewForPlayer,
+  createDefaultRules,
+  declareSelfDrawWin,
+  discardTile,
+  drawTile,
+  getChowOptions,
+  sortHand,
+  startGame,
+  submitClaim,
+  updateRules,
+  type EngineRoom,
+} from './engine.js';
+
+function makeTile(suit: Suit, value: string, copy = 0): Tile {
+  return {
+    id: `${suit}-${value}-${copy}`,
+    suit,
+    value,
+    label: `${value} ${suit}`,
+    symbol: '🀫',
+  };
+}
+
+function makeRoom(playerCount = 4): EngineRoom {
+  const players = Array.from({ length: playerCount }, (_, i) => ({
+    playerId: `p${i}`,
+    socketId: `sock-${i}`,
+    name: `Player ${i}`,
+    seatIndex: i,
+    connected: true,
+    hand: [],
+    flowers: [],
+    melds: [],
+  }));
+
+  return {
+    roomCode: 'TEST',
+    phase: 'lobby',
+    hostPlayerId: 'p0',
+    rules: createDefaultRules(),
+    roundWind: 'E',
+    dealerSeatIndex: 0,
+    players,
+    wall: [],
+    discards: [],
+    turnSeatIndex: 0,
+    turnPhase: 'draw',
+    canSelfDrawNow: false,
+    pendingClaim: null,
+    roundResult: null,
+    lastEvent: null,
+  };
+}
+
+describe('sortHand', () => {
+  it('sorts suits and values in canonical HK Mahjong order (including West vs White Dragon)', () => {
+    const unsorted: Tile[] = [
+      makeTile('flowers', 'S1'),
+      makeTile('dragons', 'W'), // White Dragon
+      makeTile('characters', '9'),
+      makeTile('winds', 'W'),   // West Wind
+      makeTile('dots', '3'),
+      makeTile('bamboo', '1'),
+      makeTile('winds', 'E'),
+      makeTile('dragons', 'R'),
+      makeTile('dots', '1'),
+      makeTile('flowers', 'F1'),
+    ];
+
+    const sorted = sortHand(unsorted);
+    expect(sorted.map((t) => `${t.suit}:${t.value}`)).toEqual([
+      'dots:1',
+      'dots:3',
+      'bamboo:1',
+      'characters:9',
+      'winds:E',
+      'winds:W',
+      'dragons:R',
+      'dragons:W',
+      'flowers:F1',
+      'flowers:S1',
+    ]);
+  });
+});
+
+describe('Flower replacement rules', () => {
+  it('automatically replaces flowers dealt in initial hands from the back of the wall (including chained flowers)', () => {
+    const room = makeRoom(2);
+
+    // Build a deterministic wall:
+    // Front 14 tiles -> Seat 0 (includes 1 flower: F1)
+    // Next 13 tiles  -> Seat 1 (no flowers)
+    // Middle tiles   -> filler
+    // Back of wall   -> [..., non-flower replacement (9 Bamboo), chained flower (S2)]
+    // (wall.pop() pulls S2 first, then 9 Bamboo!)
+    const seat0Tiles = [
+      makeTile('flowers', 'F1'),
+      ...Array.from({ length: 13 }, (_, i) => makeTile('dots', String((i % 9) + 1), Math.floor(i / 9))),
+    ];
+    const seat1Tiles = Array.from({ length: 13 }, (_, i) =>
+      makeTile('characters', String((i % 9) + 1), Math.floor(i / 9))
+    );
+    const backReplacement = makeTile('bamboo', '9', 0);
+    const chainedFlower = makeTile('flowers', 'S2', 0);
+
+    const wall = [...seat0Tiles, ...seat1Tiles, makeTile('winds', 'E', 0), backReplacement, chainedFlower];
+
+    const res = startGame(room, wall);
+    expect(res.ok).toBe(true);
+
+    // Seat 0 should have 14 non-flower tiles and 2 flowers (F1 + chained S2)
+    expect(room.players[0].hand).toHaveLength(14);
+    expect(room.players[0].hand.some((t) => t.suit === 'flowers')).toBe(false);
+    expect(room.players[0].flowers.map((t) => t.value)).toEqual(['F1', 'S2']);
+    expect(room.players[0].hand.some((t) => t.id === backReplacement.id)).toBe(true);
+
+    // Seat 1 should have 13 tiles and 0 flowers
+    expect(room.players[1].hand).toHaveLength(13);
+    expect(room.players[1].flowers).toHaveLength(0);
+  });
+
+  it('replaces a flower drawn during drawTile from the back of the wall', () => {
+    const room = makeRoom(2);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'draw';
+    room.players[0].hand = [makeTile('dots', '1', 0)];
+
+    const drawnFlower = makeTile('flowers', 'F3', 0);
+    const middleTile = makeTile('winds', 'N', 0);
+    const backTile = makeTile('bamboo', '7', 0);
+    // Front = drawnFlower, Back = backTile
+    room.wall = [drawnFlower, middleTile, backTile];
+
+    const res = drawTile(room, 'p0');
+    expect(res.ok).toBe(true);
+    expect(res.flowersDrawn?.map((f) => f.value)).toEqual(['F3']);
+    expect(res.drawn?.id).toBe(backTile.id);
+    expect(room.players[0].flowers.map((f) => f.value)).toEqual(['F3']);
+    expect(room.players[0].hand.map((t) => t.id)).toContain(backTile.id);
+    expect(room.turnPhase).toBe('discard');
+  });
+});
+
+describe('getChowOptions', () => {
+  it('finds multiple Chow combinations when holding overlapping tiles', () => {
+    const hand = [
+      makeTile('dots', '3', 0),
+      makeTile('dots', '4', 0),
+      makeTile('dots', '6', 0),
+      makeTile('dots', '7', 0),
+    ];
+    const discard = makeTile('dots', '5', 1);
+
+    const options = getChowOptions(hand, discard);
+    expect(options.map((o) => o.label)).toEqual(['3-4-5 Dots', '4-5-6 Dots', '5-6-7 Dots']);
+  });
+
+  it('returns no Chow options for honor or flower tiles', () => {
+    const hand = [makeTile('winds', 'E', 0), makeTile('winds', 'S', 0), makeTile('winds', 'W', 0)];
+    expect(getChowOptions(hand, makeTile('winds', 'N', 0))).toEqual([]);
+  });
+});
+
+describe('Claim window & priority (Chow / Pong / Kong)', () => {
+  it('skips claim phase and advances turn immediately when nobody can claim', () => {
+    const room = makeRoom(3);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'discard';
+    room.wall = [makeTile('dots', '5', 3)];
+    const discard = makeTile('winds', 'E', 0);
+    room.players[0].hand = [discard, makeTile('dots', '1', 0)];
+    room.players[1].hand = [makeTile('bamboo', '2', 0)];
+    room.players[2].hand = [makeTile('characters', '9', 0)];
+
+    const res = discardTile(room, 'p0', discard.id);
+    expect(res.ok).toBe(true);
+    expect(room.turnPhase).toBe('draw');
+    expect(room.turnSeatIndex).toBe(1);
+    expect(room.pendingClaim).toBeNull();
+  });
+
+  it('only allows the next player to Chow, while any player can Pong', () => {
+    const room = makeRoom(4);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'discard';
+
+    const fiveBamboo = makeTile('bamboo', '5', 0);
+    room.players[0].hand = [fiveBamboo, makeTile('dots', '1', 0)];
+    // Seat 1 (next player) can Chow 4-5-6
+    room.players[1].hand = [makeTile('bamboo', '4', 0), makeTile('bamboo', '6', 0)];
+    // Seat 2 (NOT next player) also holds 4 & 6 Bamboo — should NOT be allowed to Chow!
+    room.players[2].hand = [makeTile('bamboo', '4', 1), makeTile('bamboo', '6', 1)];
+    // Seat 3 holds two 5 Bamboos — CAN Pong!
+    room.players[3].hand = [makeTile('bamboo', '5', 1), makeTile('bamboo', '5', 2)];
+
+    discardTile(room, 'p0', fiveBamboo.id);
+
+    expect(room.turnPhase).toBe('claim');
+    expect(buildViewForPlayer(room, 'p1').myClaimOptions?.chowOptions).toHaveLength(1);
+    expect(buildViewForPlayer(room, 'p2').myClaimOptions).toBeNull(); // Cannot Chow out of turn
+    expect(buildViewForPlayer(room, 'p3').myClaimOptions?.canPong).toBe(true);
+  });
+
+  it('resolves Pong over Chow even when Chow is submitted first', () => {
+    const room = makeRoom(3);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'discard';
+
+    const fiveBamboo = makeTile('bamboo', '5', 0);
+    const fourBamboo = makeTile('bamboo', '4', 0);
+    const sixBamboo = makeTile('bamboo', '6', 0);
+
+    room.players[0].hand = [fiveBamboo, makeTile('dots', '1', 0)];
+    room.players[1].hand = [fourBamboo, sixBamboo, makeTile('dots', '2', 0)];
+    room.players[2].hand = [
+      makeTile('bamboo', '5', 1),
+      makeTile('bamboo', '5', 2),
+      makeTile('dots', '3', 0),
+    ];
+
+    discardTile(room, 'p0', fiveBamboo.id);
+    expect(room.turnPhase).toBe('claim');
+
+    // Seat 1 submits Chow first — must wait for Seat 2 (who has higher-priority Pong)
+    const chowRes = submitClaim(room, 'p1', 'chow', [fourBamboo.id, sixBamboo.id]);
+    expect(chowRes.ok).toBe(true);
+    expect(chowRes.resolved).toBe(false);
+    expect(room.turnPhase).toBe('claim');
+
+    // Seat 2 submits Pong — beats Chow and resolves immediately
+    const pongRes = submitClaim(room, 'p2', 'pong');
+    expect(pongRes.ok).toBe(true);
+    expect(pongRes.resolved).toBe(true);
+
+    expect(room.turnPhase).toBe('discard');
+    expect(room.turnSeatIndex).toBe(2);
+    expect(room.discards).toHaveLength(0); // Claimed tile removed from discard pond
+    expect(room.players[2].melds).toHaveLength(1);
+    expect(room.players[2].melds[0].type).toBe('pong');
+    expect(room.players[2].melds[0].tiles).toHaveLength(3);
+    expect(room.players[2].hand).toHaveLength(1);
+  });
+
+  it('advances turn to next player when all eligible players pass', () => {
+    const room = makeRoom(3);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'discard';
+    room.wall = [makeTile('bamboo', '9', 3)];
+
+    const fiveDots = makeTile('dots', '5', 0);
+    room.players[0].hand = [fiveDots, makeTile('winds', 'E', 0)];
+    room.players[1].hand = [makeTile('dots', '4', 0), makeTile('dots', '6', 0)];
+    room.players[2].hand = [makeTile('dots', '5', 1), makeTile('dots', '5', 2)];
+
+    discardTile(room, 'p0', fiveDots.id);
+    submitClaim(room, 'p1', 'pass');
+    const finalRes = submitClaim(room, 'p2', 'pass');
+
+    expect(finalRes.resolved).toBe(true);
+    expect(room.turnPhase).toBe('draw');
+    expect(room.turnSeatIndex).toBe(1);
+    expect(room.discards).toHaveLength(1); // Tile remains in discard pond
+  });
+
+  it('handles Open Kong by forming a 4-tile meld and drawing a back-of-wall replacement (with flower check)', () => {
+    const room = makeRoom(3);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'discard';
+
+    const red0 = makeTile('dragons', 'R', 0);
+    room.players[0].hand = [red0, makeTile('dots', '1', 0)];
+    room.players[1].hand = [makeTile('dots', '2', 0)];
+    room.players[2].hand = [
+      makeTile('dragons', 'R', 1),
+      makeTile('dragons', 'R', 2),
+      makeTile('dragons', 'R', 3),
+      makeTile('dots', '9', 0),
+    ];
+
+    const replacementTile = makeTile('bamboo', '8', 0);
+    const backFlower = makeTile('flowers', 'F2', 0);
+    room.wall = [makeTile('winds', 'S', 0), replacementTile, backFlower];
+
+    discardTile(room, 'p0', red0.id);
+    expect(room.turnPhase).toBe('claim');
+
+    const kongRes = submitClaim(room, 'p2', 'kong');
+    expect(kongRes.ok).toBe(true);
+    expect(kongRes.resolved).toBe(true);
+
+    expect(room.turnSeatIndex).toBe(2);
+    expect(room.turnPhase).toBe('discard');
+    expect(room.players[2].melds).toHaveLength(1);
+    expect(room.players[2].melds[0].type).toBe('kong');
+    expect(room.players[2].melds[0].tiles).toHaveLength(4);
+    expect(room.players[2].flowers.map((f) => f.value)).toEqual(['F2']);
+    expect(room.players[2].hand.map((t) => t.id)).toContain(replacementTile.id);
+  });
+
+  it('allows host to update lobby house rules and rejects non-host updates', () => {
+    const room = makeRoom(2);
+    expect(updateRules(room, 'p1', { minFaan: 0 }).ok).toBe(false);
+    expect(updateRules(room, 'p0', { minFaan: 0, maxFaan: 10, allowSevenPairs: false }).ok).toBe(true);
+    expect(room.rules).toEqual({
+      minFaan: 0,
+      maxFaan: 10,
+      allowSevenPairs: false,
+      allowThirteenOrphans: true,
+    });
+  });
+
+  it('resolves Discard Win over Pong even if Pong is submitted first', () => {
+    const room = makeRoom(3);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'discard';
+    room.rules.minFaan = 0;
+
+    const winningDiscard = makeTile('dots', '9', 0);
+    room.players[0].hand = [winningDiscard, makeTile('winds', 'E', 0)];
+
+    // Seat 1 can Pong 9 Dots
+    room.players[1].hand = [makeTile('dots', '9', 1), makeTile('dots', '9', 2)];
+
+    // Seat 2 is 1 tile away from Seven Pairs (needs 9 Dots)
+    room.players[2].hand = [
+      makeTile('dots', '1', 0), makeTile('dots', '1', 1),
+      makeTile('dots', '3', 0), makeTile('dots', '3', 1),
+      makeTile('bamboo', '2', 0), makeTile('bamboo', '2', 1),
+      makeTile('bamboo', '4', 0), makeTile('bamboo', '4', 1),
+      makeTile('characters', '5', 0), makeTile('characters', '5', 1),
+      makeTile('winds', 'N', 0), makeTile('winds', 'N', 1),
+      makeTile('dots', '9', 3),
+    ];
+
+    discardTile(room, 'p0', winningDiscard.id);
+    expect(room.turnPhase).toBe('claim');
+    expect(buildViewForPlayer(room, 'p2').myClaimOptions?.canWin).toBe(true);
+
+    // Seat 1 submits Pong first -> must wait for Seat 2 (who can Win!)
+    const pongRes = submitClaim(room, 'p1', 'pong');
+    expect(pongRes.ok).toBe(true);
+    expect(pongRes.resolved).toBe(false);
+
+    // Seat 2 declares Win -> beats Pong and ends the round
+    const winRes = submitClaim(room, 'p2', 'win');
+    expect(winRes.ok).toBe(true);
+    expect(winRes.resolved).toBe(true);
+    expect(room.phase).toBe('round_over');
+    expect(room.roundResult?.type).toBe('win');
+    expect(room.roundResult?.winnerPlayerId).toBe('p2');
+    expect(room.roundResult?.winType).toBe('discard');
+  });
+
+  it('supports Self-Draw Win right after drawing the winning tile', () => {
+    const room = makeRoom(2);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'draw';
+
+    // Seat 0 holds 13 tiles waiting on 9 Dots for Seven Pairs (4 Faan >= 3 minFaan)
+    room.players[0].hand = [
+      makeTile('dots', '1', 0), makeTile('dots', '1', 1),
+      makeTile('dots', '3', 0), makeTile('dots', '3', 1),
+      makeTile('bamboo', '2', 0), makeTile('bamboo', '2', 1),
+      makeTile('bamboo', '4', 0), makeTile('bamboo', '4', 1),
+      makeTile('characters', '5', 0), makeTile('characters', '5', 1),
+      makeTile('winds', 'N', 0), makeTile('winds', 'N', 1),
+      makeTile('dots', '9', 0),
+    ];
+    room.wall = [makeTile('dots', '9', 1), makeTile('winds', 'S', 0)];
+
+    drawTile(room, 'p0');
+    const view = buildViewForPlayer(room, 'p0');
+    expect(view.selfDrawWinPreview).not.toBeNull();
+    expect(view.selfDrawWinPreview!.cappedFaan).toBeGreaterThanOrEqual(4);
+
+    const winRes = declareSelfDrawWin(room, 'p0');
+    expect(winRes.ok).toBe(true);
+    expect(room.phase).toBe('round_over');
+    expect(room.roundResult?.winType).toBe('self_draw');
+  });
+
+  it('ends the round in a Draw (Lau Guk) when the wall runs out', () => {
+    const room = makeRoom(2);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'discard';
+    room.wall = []; // Empty wall
+    const discard = makeTile('winds', 'E', 0);
+    room.players[0].hand = [discard, makeTile('dots', '1', 0)];
+    room.players[1].hand = [makeTile('bamboo', '2', 0)];
+
+    discardTile(room, 'p0', discard.id);
+    expect(room.phase).toBe('round_over');
+    expect(room.roundResult?.type).toBe('draw');
+  });
+
+  it('keeps dealer when dealer wins, rotates dealer when non-dealer wins, and advances roundWind after full cycle', () => {
+    const room = makeRoom(2);
+    startGame(room);
+    expect(room.dealerSeatIndex).toBe(0);
+    expect(room.roundWind).toBe('E');
+    expect(buildViewForPlayer(room, 'p0').players.map((p) => p.seatWind)).toEqual(['E', 'S']);
+
+    // Case 1: Dealer (p0) wins -> dealer stays seat 0
+    room.phase = 'round_over';
+    room.roundResult = { type: 'win', winnerPlayerId: 'p0', winnerName: 'Player 0' };
+    startGame(room);
+    expect(room.dealerSeatIndex).toBe(0);
+    expect(room.roundWind).toBe('E');
+    expect(room.players[0].hand).toHaveLength(14);
+    expect(room.players[1].hand).toHaveLength(13);
+
+    // Case 2: Non-dealer (p1) wins -> dealer rotates to seat 1 (p1 becomes East, p0 becomes South)
+    room.phase = 'round_over';
+    room.roundResult = { type: 'win', winnerPlayerId: 'p1', winnerName: 'Player 1' };
+    startGame(room);
+    expect(room.dealerSeatIndex).toBe(1);
+    expect(room.turnSeatIndex).toBe(1);
+    expect(room.roundWind).toBe('E');
+    expect(room.players[1].hand).toHaveLength(14);
+    expect(room.players[0].hand).toHaveLength(13);
+    expect(buildViewForPlayer(room, 'p0').players.map((p) => p.seatWind)).toEqual(['S', 'E']);
+
+    // Case 3: Non-dealer (p0) wins while seat 1 is dealer -> wraps back to seat 0 AND advances roundWind to 'S'
+    room.phase = 'round_over';
+    room.roundResult = { type: 'win', winnerPlayerId: 'p0', winnerName: 'Player 0' };
+    startGame(room);
+    expect(room.dealerSeatIndex).toBe(0);
+    expect(room.roundWind).toBe('S');
+    expect(buildViewForPlayer(room, 'p0').players.map((p) => p.seatWind)).toEqual(['E', 'S']);
+  });
+});
