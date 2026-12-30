@@ -421,9 +421,9 @@ button:disabled {
 }
 
 .mj-tile-mini {
-  width: 28px;
-  height: 39px;
-  border-radius: 4px;
+  width: 38px;
+  height: 53px;
+  border-radius: 5px;
   box-shadow: 0 2px 0 #164f38;
 }
 
@@ -619,6 +619,12 @@ button:disabled {
 
 .my-exposed-bar .seat-extras {
   margin-top: 0;
+}
+
+.my-exposed-bar .mj-tile-mini {
+  width: 44px;
+  height: 62px;
+  border-radius: 6px;
 }
 
 .hand-controls .btn-primary {
