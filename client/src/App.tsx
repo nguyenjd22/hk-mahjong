@@ -98,7 +98,25 @@ export function App() {
   };
 
   const handleClaim = (action: ClaimActionType, chowHandTileIds?: [string, string]) => {
+    if (action !== 'win' && roomState?.myClaimOptions?.canWin) {
+      const faan = roomState.myClaimOptions.winPreview?.cappedFaan ?? 0;
+      const ok = window.confirm(
+        `You can WIN right now (${faan} Faan)! Are you sure you want to ${action.toUpperCase()} instead?`
+      );
+      if (!ok) return;
+    }
     socket?.emit('submit_claim', { action, chowHandTileIds });
+  };
+
+  const handleDiscard = (tileId: string, tileLabel: string) => {
+    if (roomState?.selfDrawWinPreview) {
+      const faan = roomState.selfDrawWinPreview.cappedFaan;
+      const ok = window.confirm(
+        `You can WIN by Self-Draw right now (${faan} Faan)! Are you sure you want to discard ${tileLabel} instead?`
+      );
+      if (!ok) return;
+    }
+    socket?.emit('discard_tile', { tileId });
   };
 
   const handleUpdateRules = (patch: Partial<HouseRules>) => {
@@ -537,7 +555,7 @@ export function App() {
                 size="hand"
                 clickable={canDiscard}
                 highlighted={isDrawn}
-                onClick={() => socket?.emit('discard_tile', { tileId: tile.id })}
+                onClick={() => handleDiscard(tile.id, tile.label)}
                 title={
                   isDrawn
                     ? `Newly drawn: ${tile.label}${canDiscard ? ' (click to discard)' : ''}`
