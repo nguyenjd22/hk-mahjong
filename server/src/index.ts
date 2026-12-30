@@ -13,6 +13,7 @@ import {
   discardTile,
   drawTile,
   startGame,
+  STARTING_MONEY,
   submitClaim,
   updateRules,
   type EngineRoom,
@@ -86,6 +87,7 @@ io.on('connection', (socket) => {
         hostPlayerId: playerId,
         rules: createDefaultRules(),
         roundWind: 'E',
+        roundNumber: 1,
         dealerSeatIndex: 0,
         players: [
           {
@@ -94,9 +96,11 @@ io.on('connection', (socket) => {
             name: trimmedName,
             seatIndex: 0,
             connected: true,
+            money: STARTING_MONEY,
             hand: [],
             flowers: [],
             melds: [],
+            lastDrawnTileId: null,
           },
         ],
         wall: [],
@@ -104,6 +108,7 @@ io.on('connection', (socket) => {
         turnSeatIndex: 0,
         turnPhase: 'draw',
         canSelfDrawNow: false,
+        lastDrawWasReplacement: false,
         pendingClaim: null,
         roundResult: null,
         lastEvent: null,
@@ -164,9 +169,11 @@ io.on('connection', (socket) => {
         name: trimmedName,
         seatIndex,
         connected: true,
+        money: STARTING_MONEY,
         hand: [],
         flowers: [],
         melds: [],
+        lastDrawnTileId: null,
       });
 
       currentRoomCode = code;

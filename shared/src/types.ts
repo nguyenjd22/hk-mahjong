@@ -63,6 +63,8 @@ export interface PublicPlayer {
   seatIndex: number;   // Physical seat around the table (0..3)
   seatWind: WindValue; // Rotating wind relative to current dealer (E/S/W/N)
   connected: boolean;
+  money: number;       // Current bankroll (starts at $400)
+  visibleFaan: number; // Points currently visible from exposed melds + flowers
   handCount: number;   // Other players only see how many tiles you hold, never which ones
   flowers: Tile[];     // Publicly displayed bonus flower/season tiles
   melds: Meld[];       // Publicly exposed Chow/Pong/Kong melds
@@ -72,6 +74,13 @@ export interface DiscardEntry {
   tile: Tile;
   playerId: string;
   playerName: string;
+}
+
+export interface PlayerPayout {
+  playerId: string;
+  name: string;
+  delta: number;      // Positive for winner, negative for payers
+  newBalance: number;
 }
 
 export interface RoundResult {
@@ -85,6 +94,7 @@ export interface RoundResult {
   winningMelds?: Meld[];
   winningFlowers?: Tile[];
   score?: ScoreResult;
+  payouts?: PlayerPayout[];
 }
 
 export interface RoomStateView {
@@ -93,11 +103,13 @@ export interface RoomStateView {
   hostPlayerId: string;
   rules: HouseRules;
   roundWind: WindValue;
+  roundNumber: number;
   dealerSeatIndex: number;
   players: PublicPlayer[];
   myPlayerId: string;
-  myHand: Tile[];             // Private: only sent to the owning player (auto-sorted)
-  turnSeatIndex: number;      // Which seat's turn it is
+  myHand: Tile[];               // Private: only sent to the owning player (auto-sorted)
+  myLastDrawnTileId: string | null; // Highlighted red in your hand until you discard
+  turnSeatIndex: number;        // Which seat's turn it is
   turnPhase: 'draw' | 'discard' | 'claim';
   wallRemaining: number;
   discards: DiscardEntry[];

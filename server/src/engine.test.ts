@@ -9,6 +9,7 @@ import {
   getChowOptions,
   sortHand,
   startGame,
+  STARTING_MONEY,
   submitClaim,
   updateRules,
   type EngineRoom,
@@ -31,9 +32,11 @@ function makeRoom(playerCount = 4): EngineRoom {
     name: `Player ${i}`,
     seatIndex: i,
     connected: true,
+    money: STARTING_MONEY,
     hand: [],
     flowers: [],
     melds: [],
+    lastDrawnTileId: null,
   }));
 
   return {
@@ -42,6 +45,7 @@ function makeRoom(playerCount = 4): EngineRoom {
     hostPlayerId: 'p0',
     rules: createDefaultRules(),
     roundWind: 'E',
+    roundNumber: 1,
     dealerSeatIndex: 0,
     players,
     wall: [],
@@ -49,6 +53,7 @@ function makeRoom(playerCount = 4): EngineRoom {
     turnSeatIndex: 0,
     turnPhase: 'draw',
     canSelfDrawNow: false,
+    lastDrawWasReplacement: false,
     pendingClaim: null,
     roundResult: null,
     lastEvent: null,
@@ -512,5 +517,115 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
       expect(room.turnSeatIndex).toBe(1);
       expect(room.players[1].melds[0].type).toBe('chow');
     }
+  });
+
+  it('tracks lastDrawnTileId on draw and clears it on discard', () => {
+    const room = makeRoom(2);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'draw';
+    const existing = makeTile('dots', '1', 0);
+    const drawn = makeTile('bamboo', '5', 0);
+    room.players[0].hand = [existing];
+    room.wall = [drawn, makeTile('winds', 'N', 0)];
+
+    drawTile(room, 'p0');
+    expect(buildViewForPlayer(room, 'p0').myLastDrawnTileId).toBe(drawn.id);
+    expect(buildViewForPlayer(room, 'p1').myLastDrawnTileId).toBeNull();
+
+    discardTile(room, 'p0', existing.id);
+    expect(buildViewForPlayer(room, 'p0').myLastDrawnTileId).toBeNull();
+  });
+
+  it('settles $400 bankroll payouts accurately for Discard Win and Self-Draw Win', () => {
+    // 1) Discard Win: 4 players, 4 Faan (Seven Pairs, non-seat flower so exactly 4 Faan)
+    // Discarder pays $32, other 2 players pay $16 each -> Winner gets +$64 ($464)
+    const room1 = makeRoom(4);
+    room1.phase = 'playing';
+    room1.turnSeatIndex = 0;
+    room1.turnPhase = 'discard';
+    room1.wall = [makeTile('winds', 'W', 0)];
+
+    const winTile = makeTile('dots', '9', 0);
+    room1.players[0].hand = [winTile, makeTile('winds', 'E', 0)];
+    room1.players[1].hand = [makeTile('bamboo', '1', 0)];
+    room1.players[2].hand = [makeTile('bamboo', '2', 0)];
+    room1.players[3].flowers = [makeTile('flowers', 'F1')]; // non-seat flower for seat 3
+    room1.players[3].hand = [
+      makeTile('dots', '1', 0), makeTile('dots', '1', 1),
+      makeTile('dots', '3', 0), makeTile('dots', '3', 1),
+      makeTile('bamboo', '4', 0), makeTile('bamboo', '4', 1),
+      makeTile('bamboo', '6', 0), makeTile('bamboo', '6', 1),
+      makeTile('characters', '2', 0), makeTile('characters', '2', 1),
+      makeTile('winds', 'N', 0), makeTile('winds', 'N', 1),
+      makeTile('dots', '9', 1),
+    ];
+
+    discardTile(room1, 'p0', winTile.id);
+    submitClaim(room1, 'p3', 'win');
+
+    expect(room1.roundResult?.score?.cappedFaan).toBe(4);
+    expect(room1.players[0].money).toBe(400 - 32); // Discarder paid $32
+    expect(room1.players[1].money).toBe(400 - 16); // Other paid $16
+    expect(room1.players[2].money).toBe(400 - 16); // Other paid $16
+    expect(room1.players[3].money).toBe(400 + 64); // Winner won $64
+
+    // 2) Self-Draw Win: 4 players, 3 Faan (Half Flush + non-seat flower + Self-Draw? Let's make exact 3 Faan:
+    //    Exposed Pong of 2 Dots + all Dots + East Wind pair? No: Exposed Pong of 2 Dots + 3 Chows of mixed suits?
+    //    Simplest exact 3 Faan Self-Draw: Exposed Red Dragon Pong (+1) + Exposed Green Dragon Pong (+1) + Self-Draw (+1) = 3 Faan!)
+    const room2 = makeRoom(4);
+    room2.phase = 'playing';
+    room2.turnSeatIndex = 0;
+    room2.turnPhase = 'draw';
+    room2.players[0].flowers = [makeTile('flowers', 'F2')]; // non-seat flower for seat 0
+    room2.players[0].melds = [
+      { type: 'pong', tiles: [makeTile('dragons', 'R', 0), makeTile('dragons', 'R', 1), makeTile('dragons', 'R', 2)], fromSeatIndex: 1 },
+      { type: 'pong', tiles: [makeTile('dragons', 'G', 0), makeTile('dragons', 'G', 1), makeTile('dragons', 'G', 2)], fromSeatIndex: 2 },
+    ];
+    room2.players[0].hand = [
+      makeTile('dots', '1', 0), makeTile('dots', '2', 0), makeTile('dots', '3', 0),
+      makeTile('bamboo', '4', 0), makeTile('bamboo', '5', 0), makeTile('bamboo', '6', 0),
+      makeTile('characters', '9', 0),
+    ];
+    room2.wall = [makeTile('characters', '9', 1), makeTile('winds', 'S', 0)];
+
+    drawTile(room2, 'p0');
+    declareSelfDrawWin(room2, 'p0');
+
+    expect(room2.roundResult?.score?.cappedFaan).toBe(3);
+    // 3 Faan Self-Draw: every other player pays $16 (double of $8), winner receives +$48
+    expect(room2.players[0].money).toBe(400 + 48);
+    expect(room2.players[1].money).toBe(400 - 16);
+    expect(room2.players[2].money).toBe(400 - 16);
+    expect(room2.players[3].money).toBe(400 - 16);
+  });
+
+  it('awards +1 bonus Faan for winning on a Flower replacement tile drawn from the back of the wall', () => {
+    const room = makeRoom(2);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'draw';
+
+    // Seat 0 holds 13 tiles waiting on 9 Characters (with 2 exposed Dragon pongs = 2 base faan)
+    room.players[0].melds = [
+      { type: 'pong', tiles: [makeTile('dragons', 'R', 0), makeTile('dragons', 'R', 1), makeTile('dragons', 'R', 2)], fromSeatIndex: 1 },
+      { type: 'pong', tiles: [makeTile('dragons', 'G', 0), makeTile('dragons', 'G', 1), makeTile('dragons', 'G', 2)], fromSeatIndex: 1 },
+    ];
+    room.players[0].hand = [
+      makeTile('dots', '1', 0), makeTile('dots', '2', 0), makeTile('dots', '3', 0),
+      makeTile('bamboo', '4', 0), makeTile('bamboo', '5', 0), makeTile('bamboo', '6', 0),
+      makeTile('characters', '9', 0),
+    ];
+
+    // Front of wall = Flower F2 (non-seat flower for seat 0 -> 0 flower faan),
+    // Back of wall = 9 Characters (the winning replacement tile!)
+    room.wall = [makeTile('flowers', 'F2', 0), makeTile('winds', 'N', 0), makeTile('characters', '9', 1)];
+
+    drawTile(room, 'p0');
+    const preview = buildViewForPlayer(room, 'p0').selfDrawWinPreview;
+    expect(preview).not.toBeNull();
+    // 2 Dragon pongs (+2) + Self-Draw (+1) + Flower / Kong Replacement Win (+1) = 4 Faan
+    expect(preview!.totalFaan).toBe(4);
+    expect(preview!.breakdown.some((b) => b.name.includes('Flower / Kong Replacement Win'))).toBe(true);
   });
 });

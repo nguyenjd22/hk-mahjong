@@ -8,12 +8,87 @@ import type {
   WindValue,
 } from '@hk-mahjong/shared';
 
+export const STARTING_MONEY = 400;
+
 export const DEFAULT_HOUSE_RULES: HouseRules = {
   minFaan: 1,
   maxFaan: 8,
   allowSevenPairs: true,
   allowThirteenOrphans: true,
 };
+
+/**
+ * Returns { base, double } payout amounts for a winning hand of `faan` points:
+ * - 1 faan: $2 / $4
+ * - 2 faan: $4 / $8
+ * - 3 faan: $8 / $16
+ * - 4-5 faan: $16 / $32
+ * - 6-7 faan: $32 / $64
+ * - 8+ faan: $64 / $128
+ */
+export function getPayoutAmounts(faan: number): { base: number; double: number } {
+  if (faan <= 0) return { base: 1, double: 2 };
+  if (faan === 1) return { base: 2, double: 4 };
+  if (faan === 2) return { base: 4, double: 8 };
+  if (faan === 3) return { base: 8, double: 16 };
+  if (faan <= 5) return { base: 16, double: 32 };
+  if (faan <= 7) return { base: 32, double: 64 };
+  return { base: 64, double: 128 };
+}
+
+/**
+ * Calculates the Faan points currently visible on the table for a player
+ * from their exposed melds (Dragon / Seat Wind / Round Wind pongs/kongs) and flowers.
+ */
+export function calculateVisibleFaan(params: {
+  exposedMelds: Meld[];
+  flowers: Tile[];
+  seatWindIndex: number;
+  roundWind: WindValue;
+  maxFaan: number;
+}): number {
+  let faan = 0;
+  const seatNum = params.seatWindIndex + 1;
+  const seatWind = SEAT_WINDS[params.seatWindIndex];
+
+  // Flower points
+  if (params.flowers.length === 8) {
+    faan += params.maxFaan;
+  } else if (params.flowers.length > 0) {
+    const flowerVals = new Set(params.flowers.map((f) => f.value));
+    const hasAllFlowers = ['F1', 'F2', 'F3', 'F4'].every((v) => flowerVals.has(v));
+    const hasAllSeasons = ['S1', 'S2', 'S3', 'S4'].every((v) => flowerVals.has(v));
+
+    if (hasAllFlowers) {
+      faan += 2;
+    } else if (flowerVals.has(`F${seatNum}`)) {
+      faan += 1;
+    }
+
+    if (hasAllSeasons) {
+      faan += 2;
+    } else if (flowerVals.has(`S${seatNum}`)) {
+      faan += 1;
+    }
+  }
+
+  // Exposed Dragon and Wind melds (Pong / Kong)
+  for (const meld of params.exposedMelds) {
+    if (meld.type !== 'pong' && meld.type !== 'kong') continue;
+    const first = meld.tiles[0];
+    if (!first) continue;
+
+    if (first.suit === 'dragons') {
+      faan += 1;
+    } else if (first.suit === 'winds') {
+      const wVal = first.value as WindValue;
+      if (wVal === seatWind) faan += 1;
+      if (wVal === params.roundWind) faan += 1;
+    }
+  }
+
+  return Math.min(faan, params.maxFaan);
+}
 
 const SEAT_WINDS: WindValue[] = ['E', 'S', 'W', 'N'];
 
@@ -64,6 +139,7 @@ export interface WinEvalContext {
   seatIndex: number;
   roundWind: WindValue;
   isSelfDraw: boolean;
+  isReplacementWin?: boolean;
   rules: HouseRules;
 }
 
@@ -196,6 +272,9 @@ function scoreFlowersAndWinBonuses(ctx: WinEvalContext): FaanItem[] {
 
   if (ctx.isSelfDraw) {
     items.push({ name: 'Self-Draw (Ji Mo)', faan: 1 });
+    if (ctx.isReplacementWin) {
+      items.push({ name: 'Flower / Kong Replacement Win', faan: 1 });
+    }
   }
 
   if (ctx.flowers.length === 0) {

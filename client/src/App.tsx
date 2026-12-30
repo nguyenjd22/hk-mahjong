@@ -4,10 +4,17 @@ import type { ClaimActionType, HouseRules, RoomStateView } from '@hk-mahjong/sha
 import { MahjongTile } from './components/MahjongTile';
 
 const WIND_LABELS: Record<string, string> = {
-  E: 'East 东',
-  S: 'South 南',
-  W: 'West 西',
-  N: 'North 北',
+  E: '東 East',
+  S: '南 South',
+  W: '西 West',
+  N: '北 North',
+};
+
+const WIND_FLOWER_NUM: Record<string, number> = {
+  E: 1,
+  S: 2,
+  W: 3,
+  N: 4,
 };
 
 /**
@@ -320,6 +327,25 @@ export function App() {
                   </ul>
                 </div>
               )}
+
+              {res.payouts && res.payouts.length > 0 && (
+                <div className="win-section">
+                  <h3>Payouts</h3>
+                  <ul className="faan-list">
+                    {res.payouts.map((p) => (
+                      <li key={p.playerId}>
+                        <span>{p.name}</span>
+                        <span>
+                          <strong className={p.delta >= 0 ? 'payout-pos' : 'payout-neg'}>
+                            {p.delta >= 0 ? `+$${p.delta}` : `-$${Math.abs(p.delta)}`}
+                          </strong>{' '}
+                          <span className="muted">(${p.newBalance})</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </>
           )}
 
@@ -341,9 +367,14 @@ export function App() {
   return (
     <div className="table-page">
       <header className="table-header">
-        <div>
-          <strong>Room {roomState.roomCode}</strong> &bull; {WIND_LABELS[roomState.roundWind]} Round &bull; Wall: {roomState.wallRemaining} tiles left
-          {roomState.lastEvent && <span className="last-event"> &bull; {roomState.lastEvent}</span>}
+        <div className="hud-badges">
+          <span className="hud-pill hud-round">
+            {WIND_LABELS[roomState.roundWind]} Round &bull; #{roomState.roundNumber}
+          </span>
+          <span className={`hud-pill hud-wall ${roomState.wallRemaining <= 16 ? 'hud-wall-low' : ''}`}>
+            🧱 {roomState.wallRemaining} Tiles Left
+          </span>
+          <span className="hud-pill hud-room">Room {roomState.roomCode}</span>
         </div>
         <div className="turn-banner">
           {roomState.turnPhase === 'claim' ? (
@@ -361,22 +392,31 @@ export function App() {
           )}
         </div>
       </header>
+      {roomState.lastEvent && <div className="event-strip">{roomState.lastEvent}</div>}
 
       <section className="seats-bar">
         {roomState.players.map((p) => {
           const active = p.seatIndex === roomState.turnSeatIndex && roomState.turnPhase !== 'claim';
           return (
             <div key={p.playerId} className={`seat-pill ${active ? 'seat-active' : ''}`}>
-              <div className="seat-wind">
-                {WIND_LABELS[p.seatWind]}
-                {p.seatIndex === roomState.dealerSeatIndex ? ' • Dealer' : ''}
+              <div className="seat-top-row">
+                <span className="wind-badge">
+                  {WIND_LABELS[p.seatWind]} (#{WIND_FLOWER_NUM[p.seatWind]})
+                </span>
+                {p.seatIndex === roomState.dealerSeatIndex && (
+                  <span className="dealer-badge">DEALER</span>
+                )}
               </div>
               <div className="seat-name">
                 {p.name}
                 {p.playerId === roomState.myPlayerId ? ' (You)' : ''}
               </div>
-              <div className="seat-meta">
-                {p.handCount} tiles &bull; {p.connected ? '🟢' : '🔴'}
+              <div className="seat-stats">
+                <span className="money-badge">${p.money}</span>
+                <span className="faan-badge">{p.visibleFaan} Faan</span>
+                <span className="seat-meta">
+                  {p.handCount} tiles {p.connected ? '🟢' : '🔴'}
+                </span>
               </div>
 
               {p.flowers.length > 0 && (
@@ -489,14 +529,22 @@ export function App() {
         <div className="hand-tiles">
           {roomState.myHand.map((tile) => {
             const canDiscard = isMyTurn && roomState.turnPhase === 'discard';
+            const isDrawn = tile.id === roomState.myLastDrawnTileId;
             return (
               <MahjongTile
                 key={tile.id}
                 tile={tile}
                 size="hand"
                 clickable={canDiscard}
+                highlighted={isDrawn}
                 onClick={() => socket?.emit('discard_tile', { tileId: tile.id })}
-                title={canDiscard ? `Discard ${tile.label}` : tile.label}
+                title={
+                  isDrawn
+                    ? `Newly drawn: ${tile.label}${canDiscard ? ' (click to discard)' : ''}`
+                    : canDiscard
+                    ? `Discard ${tile.label}`
+                    : tile.label
+                }
               />
             );
           })}

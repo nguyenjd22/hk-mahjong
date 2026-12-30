@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import type { HouseRules, Meld, Suit, Tile } from '@hk-mahjong/shared';
-import { DEFAULT_HOUSE_RULES, evaluateWinningHand } from './scoring.js';
+import {
+  calculateVisibleFaan,
+  DEFAULT_HOUSE_RULES,
+  evaluateWinningHand,
+  getPayoutAmounts,
+} from './scoring.js';
 
 let counter = 0;
 function t(suit: Suit, value: string): Tile {
@@ -272,5 +277,32 @@ describe('HK Mahjong hand evaluator & Faan scoring (scoring.ts)', () => {
     expect(southSeatRes).not.toBeNull();
     expect(southSeatRes!.totalFaan).toBe(1);
     expect(southSeatRes!.breakdown.map((b) => b.name)).toEqual(['Round Wind (E) Pong']);
+  });
+
+  it('matches the exact HK payout table across all Faan tiers', () => {
+    expect(getPayoutAmounts(1)).toEqual({ base: 2, double: 4 });
+    expect(getPayoutAmounts(2)).toEqual({ base: 4, double: 8 });
+    expect(getPayoutAmounts(3)).toEqual({ base: 8, double: 16 });
+    expect(getPayoutAmounts(4)).toEqual({ base: 16, double: 32 });
+    expect(getPayoutAmounts(5)).toEqual({ base: 16, double: 32 });
+    expect(getPayoutAmounts(6)).toEqual({ base: 32, double: 64 });
+    expect(getPayoutAmounts(7)).toEqual({ base: 32, double: 64 });
+    expect(getPayoutAmounts(8)).toEqual({ base: 64, double: 128 });
+    expect(getPayoutAmounts(10)).toEqual({ base: 64, double: 128 });
+  });
+
+  it('tracks visible Faan from exposed melds and flowers accurately', () => {
+    const visible = calculateVisibleFaan({
+      exposedMelds: [
+        makeMeld('pong', [t('dragons', 'R'), t('dragons', 'R'), t('dragons', 'R')]), // +1
+        makeMeld('pong', [t('winds', 'E'), t('winds', 'E'), t('winds', 'E')]),       // +2 (East seat + East round)
+        makeMeld('chow', [t('dots', '1'), t('dots', '2'), t('dots', '3')]),          // +0
+      ],
+      flowers: [t('flowers', 'F1'), t('flowers', 'S2')], // F1 matches seat 0 (+1), S2 does not (+0)
+      seatWindIndex: 0,
+      roundWind: 'E',
+      maxFaan: 8,
+    });
+    expect(visible).toBe(4);
   });
 });

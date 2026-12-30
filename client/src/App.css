@@ -436,6 +436,124 @@ button:disabled {
   box-shadow: 0 10px 0 #1e6b4c, 0 12px 14px rgba(0, 0, 0, 0.4);
 }
 
+.mj-tile-drawn {
+  outline: 3px solid #ff4d4d;
+  outline-offset: 1px;
+  box-shadow: 0 4px 0 #b71c1c, 0 0 14px rgba(255, 77, 77, 0.75);
+  transform: translateY(-4px);
+}
+
+.mj-tile-drawn.mj-tile-clickable:hover {
+  transform: translateY(-9px);
+  box-shadow: 0 10px 0 #b71c1c, 0 0 18px rgba(255, 77, 77, 0.9);
+}
+
+.seat-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.25rem;
+}
+
+.money-badge {
+  background: #0b2d22;
+  color: #7ef2a9;
+  font-weight: 700;
+  font-size: 0.82rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: 6px;
+}
+
+.faan-badge {
+  background: rgba(242, 193, 78, 0.18);
+  color: #f2c14e;
+  font-weight: 700;
+  font-size: 0.8rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: 6px;
+}
+
+.payout-pos {
+  color: #7ef2a9;
+}
+
+.payout-neg {
+  color: #ff8a8a;
+}
+
+.hud-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.hud-pill {
+  font-size: 0.9rem;
+  font-weight: 700;
+  padding: 0.35rem 0.75rem;
+  border-radius: 8px;
+}
+
+.hud-round {
+  background: #f2c14e;
+  color: #16241d;
+}
+
+.hud-wall {
+  background: #0b2d22;
+  color: #e8f5ee;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.hud-wall-low {
+  background: #7f1d1d;
+  color: #fecaca;
+  border-color: #f87171;
+}
+
+.hud-room {
+  background: rgba(0, 0, 0, 0.22);
+  color: #b7dfd0;
+  font-weight: 600;
+}
+
+.event-strip {
+  background: rgba(0, 0, 0, 0.22);
+  color: #cde3d9;
+  font-size: 0.88rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: 8px;
+}
+
+.seat-top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.25rem;
+}
+
+.wind-badge {
+  background: #0b2d22;
+  color: #e8f5ee;
+  font-size: 0.82rem;
+  font-weight: 800;
+  padding: 0.18rem 0.5rem;
+  border-radius: 6px;
+}
+
+.dealer-badge {
+  background: #f2c14e;
+  color: #16241d;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+}
+
 .hand-area {
   background: #14523e;
   border-radius: 12px;
