@@ -67,10 +67,10 @@ export function App() {
   useEffect(() => {
     const savedRaw = sessionStorage.getItem('hk_mahjong_active_room');
     const urlRoom = getRoomCodeFromUrl();
-    if (savedRaw) {
+    if (savedRaw && urlRoom) {
       try {
         const parsed = JSON.parse(savedRaw) as { roomCode: string; name: string };
-        if (!urlRoom || parsed.roomCode === urlRoom) {
+        if (parsed.roomCode === urlRoom) {
           activeRoomRef.current = parsed;
         }
       } catch {
@@ -186,6 +186,20 @@ export function App() {
     socket?.emit('update_rules', patch);
   };
 
+  const handleLeaveRoom = () => {
+    if (roomState?.phase === 'playing') {
+      const ok = window.confirm('Leave this game and return to the home screen?');
+      if (!ok) return;
+    }
+    socket?.emit('leave_room');
+    activeRoomRef.current = null;
+    sessionStorage.removeItem('hk_mahjong_active_room');
+    setRoomState(null);
+    setRoomCodeInput('');
+    setError(null);
+    window.history.replaceState({}, '', window.location.pathname);
+  };
+
   // 1) Home screen: Create or Join a room
   if (!roomState) {
     return (
@@ -251,7 +265,12 @@ export function App() {
     return (
       <div className="page">
         <div className="card">
-          <h1>Room {roomState.roomCode}</h1>
+          <div className="card-header-row">
+            <h1>Room {roomState.roomCode}</h1>
+            <button className="btn-leave" onClick={handleLeaveRoom}>
+              Leave
+            </button>
+          </div>
           <p className="subtitle">Share this link with family (or open it in another tab to test):</p>
 
           <div className="invite-box">
@@ -453,13 +472,18 @@ export function App() {
             </>
           )}
 
-          {isHost ? (
-            <button className="btn-primary" onClick={() => socket?.emit('start_game')}>
-              Deal Next Round
+          <div className="round-over-actions">
+            {isHost ? (
+              <button className="btn-primary" onClick={() => socket?.emit('start_game')}>
+                Deal Next Round
+              </button>
+            ) : (
+              <p className="subtitle">Waiting for host to deal the next round...</p>
+            )}
+            <button className="btn-leave" onClick={handleLeaveRoom}>
+              Leave Room
             </button>
-          ) : (
-            <p className="subtitle">Waiting for host to deal the next round...</p>
-          )}
+          </div>
         </div>
       </div>
     );
@@ -484,6 +508,9 @@ export function App() {
             🧱 {roomState.wallRemaining} Tiles Left
           </span>
           <span className="hud-pill hud-room">Room {roomState.roomCode}</span>
+          <button className="btn-leave" onClick={handleLeaveRoom}>
+            Leave
+          </button>
         </div>
         <div className="turn-banner">
           {roomState.turnPhase === 'claim' ? (

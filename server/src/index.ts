@@ -290,6 +290,47 @@ io.on('connection', (socket) => {
     }
   );
 
+  socket.on('leave_room', () => {
+    if (!currentRoomCode || !currentPlayerId) return;
+    const room = rooms.get(currentRoomCode);
+    const code = currentRoomCode;
+    const pid = currentPlayerId;
+    socket.leave(code);
+    currentRoomCode = null;
+    currentPlayerId = null;
+
+    if (!room) return;
+
+    if (room.phase === 'lobby') {
+      room.players = room.players.filter((p) => p.playerId !== pid);
+      room.players.forEach((p, idx) => {
+        p.seatIndex = idx;
+      });
+      if (room.players.length === 0) {
+        rooms.delete(code);
+        console.log(`[leave_room] deleted empty room=${code}`);
+        return;
+      }
+      if (room.hostPlayerId === pid) {
+        room.hostPlayerId = room.players[0].playerId;
+      }
+    } else {
+      const player = room.players.find((p) => p.playerId === pid);
+      if (player) {
+        player.connected = false;
+        player.socketId = null;
+      }
+      if (room.players.every((p) => !p.connected)) {
+        rooms.delete(code);
+        console.log(`[leave_room] deleted abandoned room=${code}`);
+        return;
+      }
+    }
+
+    console.log(`[leave_room] room=${code} playerId=${pid}`);
+    broadcastRoomState(io, room);
+  });
+
   socket.on('disconnect', () => {
     console.log(`[disconnect] socket=${socket.id}`);
     if (!currentRoomCode || !currentPlayerId) return;
