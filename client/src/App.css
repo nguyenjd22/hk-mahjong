@@ -174,14 +174,15 @@ button:disabled {
 }
 
 .seat-pill {
-  background: #14523e;
-  border: 2px solid transparent;
+  background: #2c343a;
+  border: 2px solid #48535c;
   border-radius: 10px;
   padding: 0.6rem 0.8rem;
 }
 
 .seat-active {
   border-color: #f2c14e;
+  box-shadow: 0 0 12px rgba(242, 193, 78, 0.25);
 }
 
 .seat-wind {
