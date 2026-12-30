@@ -1,0 +1,279 @@
+import { useEffect, useMemo, useState } from 'react';
+import { io, Socket } from 'socket.io-client';
+import type { RoomStateView } from '@hk-mahjong/shared';
+
+const SEAT_WINDS = ['East 东', 'South 南', 'West 西', 'North 北'];
+
+/**
+ * Gives each browser tab a stable playerId that survives page refreshes,
+ * while letting you open 2-4 tabs on the same computer as distinct players.
+ */
+function getTabPlayerId(): string {
+  const key = 'hk_mahjong_player_id';
+  let id = sessionStorage.getItem(key);
+  if (!id) {
+    id = crypto.randomUUID();
+    sessionStorage.setItem(key, id);
+  }
+  return id;
+}
+
+function getRoomCodeFromUrl(): string {
+  const params = new URLSearchParams(window.location.search);
+  return (params.get('room') || '').toUpperCase();
+}
+
+export function App() {
+  const playerId = useMemo(() => getTabPlayerId(), []);
+  const [socket, setSocket] = useState<Socket | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [name, setName] = useState('');
+  const [roomCodeInput, setRoomCodeInput] = useState(() => getRoomCodeFromUrl());
+  const [roomState, setRoomState] = useState<RoomStateView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const s = io();
+    setSocket(s);
+
+    s.on('connect', () => setConnected(true));
+    s.on('disconnect', () => setConnected(false));
+    s.on('room_state', (state: RoomStateView) => {
+      setRoomState(state);
+      setError(null);
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', state.roomCode);
+      window.history.replaceState({}, '', url.toString());
+    });
+
+    return () => {
+      s.disconnect();
+    };
+  }, []);
+
+  const handleCreateRoom = () => {
+    if (!socket) return;
+    setError(null);
+    socket.emit(
+      'create_room',
+      { playerId, name },
+      (res: { ok: boolean; roomCode?: string; error?: string }) => {
+        if (!res.ok) setError(res.error || 'Failed to create room.');
+      }
+    );
+  };
+
+  const handleJoinRoom = () => {
+    if (!socket || !roomCodeInput.trim()) return;
+    setError(null);
+    socket.emit(
+      'join_room',
+      { roomCode: roomCodeInput, playerId, name },
+      (res: { ok: boolean; error?: string }) => {
+        if (!res.ok) setError(res.error || 'Failed to join room.');
+      }
+    );
+  };
+
+  const handleCopyLink = async () => {
+    if (!roomState) return;
+    const inviteUrl = `${window.location.origin}/?room=${roomState.roomCode}`;
+    await navigator.clipboard.writeText(inviteUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  // 1) Home screen: Create or Join a room
+  if (!roomState) {
+    return (
+      <div className="page">
+        <div className="card">
+          <h1>🀄 HK Mahjong</h1>
+          <p className="subtitle">
+            Stage 1 Prototype &bull; Server:{' '}
+            <span className={connected ? 'status-ok' : 'status-bad'}>
+              {connected ? 'Connected' : 'Disconnected'}
+            </span>
+          </p>
+
+          <label className="field">
+            <span>Your Name</span>
+            <input
+              type="text"
+              placeholder="e.g. Alex"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+
+          <div className="actions-row">
+            <button className="btn-primary" onClick={handleCreateRoom} disabled={!connected}>
+              Create New Room
+            </button>
+          </div>
+
+          <div className="divider">or join an existing room</div>
+
+          <div className="join-row">
+            <input
+              type="text"
+              placeholder="Room Code (e.g. K7M2)"
+              value={roomCodeInput}
+              onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
+              maxLength={4}
+            />
+            <button
+              className="btn-secondary"
+              onClick={handleJoinRoom}
+              disabled={!connected || !roomCodeInput.trim()}
+            >
+              Join Room
+            </button>
+          </div>
+
+          {error && <p className="error">{error}</p>}
+        </div>
+      </div>
+    );
+  }
+
+  const me = roomState.players.find((p) => p.playerId === roomState.myPlayerId);
+  const isHost = roomState.hostPlayerId === roomState.myPlayerId;
+  const isMyTurn = me !== undefined && roomState.turnSeatIndex === me.seatIndex;
+  const activePlayer = roomState.players.find((p) => p.seatIndex === roomState.turnSeatIndex);
+
+  // 2) Lobby screen: Wait for players & share invite link
+  if (roomState.phase === 'lobby') {
+    const inviteUrl = `${window.location.origin}/?room=${roomState.roomCode}`;
+    return (
+      <div className="page">
+        <div className="card">
+          <h1>Room {roomState.roomCode}</h1>
+          <p className="subtitle">Share this link with family (or open it in another tab to test):</p>
+
+          <div className="invite-box">
+            <code>{inviteUrl}</code>
+            <button className="btn-secondary" onClick={handleCopyLink}>
+              {copied ? 'Copied!' : 'Copy Link'}
+            </button>
+          </div>
+
+          <h2>Players ({roomState.players.length}/4)</h2>
+          <ul className="player-list">
+            {roomState.players.map((p) => (
+              <li key={p.playerId}>
+                <span>
+                  <strong>{SEAT_WINDS[p.seatIndex]}</strong> — {p.name}
+                  {p.playerId === roomState.myPlayerId ? ' (You)' : ''}
+                </span>
+                <span className={p.connected ? 'status-ok' : 'status-bad'}>
+                  {p.connected ? 'Online' : 'Offline'}
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          {isHost ? (
+            <button
+              className="btn-primary"
+              disabled={roomState.players.length < 2}
+              onClick={() => socket?.emit('start_game')}
+            >
+              {roomState.players.length < 2
+                ? 'Waiting for at least 2 players...'
+                : `Start Game (${roomState.players.length} Players)`}
+            </button>
+          ) : (
+            <p className="subtitle">Waiting for host to start the game...</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // 3) Table screen: Live draw & discard loop
+  return (
+    <div className="table-page">
+      <header className="table-header">
+        <div>
+          <strong>Room {roomState.roomCode}</strong> &bull; Wall: {roomState.wallRemaining} tiles left
+        </div>
+        <div className="turn-banner">
+          {isMyTurn ? (
+            <strong>
+              Your Turn — {roomState.turnPhase === 'draw' ? 'Draw a tile' : 'Click a tile to discard'}
+            </strong>
+          ) : (
+            <span>
+              Waiting for {activePlayer?.name ?? '...'} ({roomState.turnPhase})
+            </span>
+          )}
+        </div>
+      </header>
+
+      <section className="seats-bar">
+        {roomState.players.map((p) => {
+          const active = p.seatIndex === roomState.turnSeatIndex;
+          return (
+            <div key={p.playerId} className={`seat-pill ${active ? 'seat-active' : ''}`}>
+              <div className="seat-wind">{SEAT_WINDS[p.seatIndex]}</div>
+              <div className="seat-name">
+                {p.name}
+                {p.playerId === roomState.myPlayerId ? ' (You)' : ''}
+              </div>
+              <div className="seat-meta">
+                {p.handCount} tiles &bull; {p.connected ? '🟢' : '🔴'}
+              </div>
+            </div>
+          );
+        })}
+      </section>
+
+      <main className="discard-pond">
+        <h3>Discard Pond ({roomState.discards.length})</h3>
+        {roomState.discards.length === 0 ? (
+          <p className="muted">No discards yet.</p>
+        ) : (
+          <div className="tile-grid">
+            {roomState.discards.map((d, idx) => (
+              <div key={`${d.tile.id}-${idx}`} className="tile tile-discard" title={`${d.tile.label} by ${d.playerName}`}>
+                <span className="tile-symbol">{d.tile.symbol}</span>
+                <span className="tile-label">{d.tile.label}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
+
+      <footer className="hand-area">
+        <div className="hand-controls">
+          <h3>Your Hand ({roomState.myHand.length})</h3>
+          {isMyTurn && roomState.turnPhase === 'draw' && (
+            <button className="btn-primary" onClick={() => socket?.emit('draw_tile')}>
+              Draw Tile
+            </button>
+          )}
+        </div>
+
+        <div className="hand-tiles">
+          {roomState.myHand.map((tile) => {
+            const canDiscard = isMyTurn && roomState.turnPhase === 'discard';
+            return (
+              <button
+                key={tile.id}
+                className={`tile tile-hand ${canDiscard ? 'tile-clickable' : ''}`}
+                disabled={!canDiscard}
+                onClick={() => socket?.emit('discard_tile', { tileId: tile.id })}
+                title={canDiscard ? `Discard ${tile.label}` : tile.label}
+              >
+                <span className="tile-symbol">{tile.symbol}</span>
+                <span className="tile-label">{tile.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </footer>
+    </div>
+  );
+}

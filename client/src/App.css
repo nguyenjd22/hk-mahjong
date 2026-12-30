@@ -1,0 +1,272 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  background: #0f3d2e;
+  color: #f4f7f5;
+}
+
+.page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+}
+
+.card {
+  width: 100%;
+  max-width: 460px;
+  background: #14523e;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  padding: 1.75rem;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+
+h1, h2, h3 {
+  margin-top: 0;
+}
+
+.subtitle {
+  color: #c8e0d6;
+  font-size: 0.92rem;
+}
+
+.status-ok {
+  color: #7ef2a9;
+  font-weight: 600;
+}
+
+.status-bad {
+  color: #ff9b9b;
+  font-weight: 600;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+
+input {
+  padding: 0.65rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #0b2d22;
+  color: #fff;
+  font-size: 1rem;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  border-radius: 8px;
+  padding: 0.65rem 1rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  width: 100%;
+  background: #f2c14e;
+  color: #16241d;
+}
+
+.btn-secondary {
+  background: #237459;
+  color: #fff;
+}
+
+.divider {
+  text-align: center;
+  margin: 1.1rem 0;
+  font-size: 0.85rem;
+  color: #a9cfc0;
+}
+
+.join-row, .invite-box {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.join-row input {
+  flex: 1;
+}
+
+.invite-box {
+  background: #0b2d22;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  margin-bottom: 1.25rem;
+}
+
+.invite-box code {
+  flex: 1;
+  font-size: 0.85rem;
+  overflow-x: auto;
+}
+
+.player-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.player-list li {
+  display: flex;
+  justify-content: space-between;
+  background: rgba(0, 0, 0, 0.18);
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+}
+
+.error {
+  color: #ffb3b3;
+  margin-top: 0.75rem;
+}
+
+/* Table view */
+.table-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 1rem;
+  gap: 1rem;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+
+.table-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  background: #14523e;
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+}
+
+.turn-banner {
+  background: #0b2d22;
+  padding: 0.4rem 0.8rem;
+  border-radius: 999px;
+  color: #f2c14e;
+}
+
+.seats-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.6rem;
+}
+
+.seat-pill {
+  background: #14523e;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  padding: 0.6rem 0.8rem;
+}
+
+.seat-active {
+  border-color: #f2c14e;
+}
+
+.seat-wind {
+  font-size: 0.78rem;
+  color: #a9cfc0;
+}
+
+.seat-name {
+  font-weight: 700;
+}
+
+.seat-meta {
+  font-size: 0.82rem;
+  color: #cde3d9;
+}
+
+.discard-pond {
+  flex: 1;
+  background: rgba(0, 0, 0, 0.18);
+  border-radius: 12px;
+  padding: 1rem;
+}
+
+.muted {
+  color: #9ec0b2;
+}
+
+.tile-grid, .hand-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 62px;
+  height: 84px;
+  border-radius: 8px;
+  background: #fcfaf2;
+  color: #1c1c1c;
+  border: 1px solid #cfc6b2;
+  box-shadow: 0 3px 0 #b8ad94;
+  padding: 0.25rem;
+}
+
+.tile-discard {
+  width: 54px;
+  height: 74px;
+  opacity: 0.92;
+}
+
+.tile-symbol {
+  font-size: 2rem;
+  line-height: 1.1;
+}
+
+.tile-label {
+  font-size: 0.62rem;
+  text-align: center;
+  color: #444;
+  margin-top: 2px;
+}
+
+.tile-clickable:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 7px 0 #b8ad94;
+  border-color: #f2c14e;
+}
+
+.hand-area {
+  background: #14523e;
+  border-radius: 12px;
+  padding: 1rem;
+}
+
+.hand-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.hand-controls .btn-primary {
+  width: auto;
+}
