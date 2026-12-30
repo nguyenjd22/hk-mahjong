@@ -1,5 +1,8 @@
 import express from 'express';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import type { ClaimActionType, HouseRules } from '@hk-mahjong/shared';
@@ -40,6 +43,20 @@ app.use(cors());
 app.get('/health', (_req, res) => {
   res.json({ ok: true, activeRooms: rooms.size });
 });
+
+// In production (e.g. Render), serve the built React frontend from client/dist
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const clientDistPath = path.resolve(__dirname, '../../client/dist');
+if (fs.existsSync(clientDistPath)) {
+  app.use(express.static(clientDistPath));
+  app.use((req, res, next) => {
+    if (req.method === 'GET' && !req.path.startsWith('/socket.io')) {
+      res.sendFile(path.join(clientDistPath, 'index.html'));
+      return;
+    }
+    next();
+  });
+}
 
 const httpServer = http.createServer(app);
 const io = new Server(httpServer, {
