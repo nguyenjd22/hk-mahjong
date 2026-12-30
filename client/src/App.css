@@ -714,28 +714,6 @@ button:disabled {
   width: auto;
 }
 
-/* Portrait-only soft rotate tip (hidden on desktop and in landscape) */
-.rotate-tip {
-  display: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  background: rgba(56, 189, 248, 0.16);
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  color: #e0f2fe;
-  font-size: 0.78rem;
-  padding: 0.3rem 0.6rem;
-  border-radius: 8px;
-  flex-shrink: 0;
-}
-
-.rotate-tip-close {
-  background: transparent;
-  color: #bae6fd;
-  padding: 0.1rem 0.35rem;
-  font-size: 0.85rem;
-}
-
 /* Mobile & compact screens: zero page scroll, pinned hand, internal discard scroll */
 @media (max-width: 960px), (max-height: 540px) {
   .table-page {
@@ -964,14 +942,8 @@ button:disabled {
   }
 }
 
-/* Mobile Portrait: show 1-line rotate tip & fit all 14 tiles strictly into 2 rows of 7 */
+/* Mobile Portrait: fit all 14 tiles strictly into 2 rows of 7 */
 @media (max-width: 768px) and (orientation: portrait) {
-  .rotate-tip {
-    display: flex;
-    font-size: 0.72rem;
-    padding: 0.2rem 0.5rem;
-  }
-
   .hand-tiles {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));

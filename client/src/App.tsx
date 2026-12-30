@@ -60,7 +60,6 @@ export function App() {
   const [roomState, setRoomState] = useState<RoomStateView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [dismissedRotateTip, setDismissedRotateTip] = useState(false);
 
   // Track the room this tab is currently in so Socket.io reconnects auto-rejoin seamlessly
   const activeRoomRef = useRef<{ roomCode: string; name: string } | null>(null);
@@ -505,19 +504,6 @@ export function App() {
 
   return (
     <div className="table-page">
-      {!dismissedRotateTip && (
-        <div className="rotate-tip">
-          <span>📱 Tip: Rotate phone sideways for landscape view</span>
-          <button
-            type="button"
-            className="rotate-tip-close"
-            onClick={() => setDismissedRotateTip(true)}
-            aria-label="Dismiss tip"
-          >
-            ✕
-          </button>
-        </div>
-      )}
       {!connected && (
         <div className="reconnect-banner">
           ⚠️ Connection lost — reconnecting automatically...
