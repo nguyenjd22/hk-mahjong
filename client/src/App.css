@@ -698,14 +698,6 @@ button:disabled {
   font-size: 0.85rem;
 }
 
-.btn-autopass-on {
-  background: #0ea5e9;
-  color: #082f49;
-  font-weight: 800;
-  padding: 0.45rem 0.8rem;
-  font-size: 0.85rem;
-}
-
 .reorder-hint {
   font-size: 0.8rem;
   color: #93c5fd;

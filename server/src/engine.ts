@@ -36,7 +36,6 @@ export interface EnginePlayer {
   flowers: Tile[];
   melds: Meld[];
   lastDrawnTileId: string | null;
-  autoPass: boolean;
 }
 
 export interface EligibleClaim {
@@ -471,12 +470,10 @@ export function getEligibleClaims(
     const canWin = winPreview !== null;
 
     const matchingCount = player.hand.filter((t) => isSameTileKind(t, discardTile)).length;
-    const canPong = !player.autoPass && matchingCount >= 2;
-    const canKong = !player.autoPass && matchingCount >= 3;
+    const canPong = matchingCount >= 2;
+    const canKong = matchingCount >= 3;
     const chowOptions =
-      !player.autoPass && player.seatIndex === nextSeatIndex
-        ? getChowOptions(player.hand, discardTile)
-        : [];
+      player.seatIndex === nextSeatIndex ? getChowOptions(player.hand, discardTile) : [];
 
     if (canWin || canPong || canKong || chowOptions.length > 0) {
       eligible.set(player.playerId, { canWin, winPreview, canPong, canKong, chowOptions });
@@ -484,27 +481,6 @@ export function getEligibleClaims(
   }
 
   return eligible;
-}
-
-export function setAutoPass(
-  room: EngineRoom,
-  playerId: string,
-  enabled: boolean
-): { ok: boolean } {
-  const player = room.players.find((p) => p.playerId === playerId);
-  if (!player) return { ok: false };
-
-  player.autoPass = Boolean(enabled);
-
-  // If enabling Auto-Pass while a non-win claim prompt is open for this player, pass immediately
-  if (player.autoPass && room.turnPhase === 'claim' && room.pendingClaim) {
-    const elig = room.pendingClaim.eligible.get(playerId);
-    if (elig && !elig.canWin && !room.pendingClaim.responses.has(playerId)) {
-      submitClaim(room, playerId, 'pass');
-    }
-  }
-
-  return { ok: true };
 }
 
 export function startGame(room: EngineRoom, customWall?: Tile[]): { ok: boolean; error?: string } {
@@ -776,23 +752,28 @@ export function expireDiscardBuffer(room: EngineRoom): { ok: boolean; changed: b
   room.bufferEndsAt = null;
 
   // When buffer expires during a claim window:
-  // 1) Auto-pass all NON-next players who haven't responded yet.
-  // 2) Keep the NEXT player's claim options open (if they haven't responded) so they can
-  //    still Chow/Pong/Kong/Win on their own turn—or simply click Draw Tile to pass & draw.
+  // 1) NEVER auto-pass anyone who can Win (Wins block everyone until they click Win or Pass).
+  // 2) Keep the NEXT player's claim options open so they can still Chow/Pong/Kong/Win on their
+  //    own turn—or click Draw Tile to pass & draw (once no other player has an unresolved Win).
+  // 3) Auto-pass all other non-next players who only had Pong/Kong.
   if (room.turnPhase === 'claim' && room.pendingClaim) {
     const nextSeat = (room.pendingClaim.discarderSeatIndex + 1) % room.players.length;
     const nextPlayer = room.players.find((p) => p.seatIndex === nextSeat);
 
-    const nonNextPendingIds = [...room.pendingClaim.eligible.keys()].filter(
-      (pid) => pid !== nextPlayer?.playerId && !room.pendingClaim!.responses.has(pid)
-    );
-    for (const pid of nonNextPendingIds) {
+    const toAutoPass = [...room.pendingClaim.eligible.entries()]
+      .filter(
+        ([pid, elig]) =>
+          !elig.canWin &&
+          pid !== nextPlayer?.playerId &&
+          !room.pendingClaim!.responses.has(pid)
+      )
+      .map(([pid]) => pid);
+
+    for (const pid of toAutoPass) {
       if (room.turnPhase !== 'claim' || !room.pendingClaim) break;
       submitClaim(room, pid, 'pass');
     }
 
-    // If a non-next player had already submitted a claim (e.g. Pong) that beats nothing,
-    // wait: if nextPlayer also has a pending claim, keep it open for nextPlayer to decide!
     return { ok: true, changed: true };
   }
 
@@ -1030,6 +1011,21 @@ export function buildViewForPlayer(room: EngineRoom, playerId: string): RoomStat
     .map((pid) => room.players.find((p) => p.playerId === pid)?.name)
     .filter((n): n is string => Boolean(n));
 
+  let canDrawNow = false;
+  if (room.phase === 'playing' && me && bufferRemainingMs === 0 && room.bufferPausedBy.length === 0) {
+    if (room.turnPhase === 'draw' && room.turnSeatIndex === me.seatIndex) {
+      canDrawNow = true;
+    } else if (room.turnPhase === 'claim' && room.pendingClaim) {
+      const nextSeat = (room.pendingClaim.discarderSeatIndex + 1) % room.players.length;
+      const otherUnresolved = [...room.pendingClaim.eligible.keys()].some(
+        (pid) => pid !== playerId && !room.pendingClaim!.responses.has(pid)
+      );
+      if (me.seatIndex === nextSeat && !otherUnresolved) {
+        canDrawNow = true;
+      }
+    }
+  }
+
   return {
     roomCode: room.roomCode,
     phase: room.phase,
@@ -1059,7 +1055,7 @@ export function buildViewForPlayer(room: EngineRoom, playerId: string): RoomStat
     myPlayerId: playerId,
     myHand: me ? me.hand : [],
     myLastDrawnTileId: me ? me.lastDrawnTileId : null,
-    myAutoPass: me ? me.autoPass : false,
+    canDrawNow,
     turnSeatIndex: room.turnSeatIndex,
     turnPhase: room.turnPhase,
     lastDrawnFlower: room.lastDrawnFlower,

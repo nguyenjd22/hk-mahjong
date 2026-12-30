@@ -773,7 +773,7 @@ export function App() {
                   Chow ({opt.label})
                 </button>
               ))}
-              {!claim.hasWaited && bufferCountdownMs > 0 && (
+              {!claim.hasWaited && !claim.canWin && bufferCountdownMs > 0 && (
                 <button
                   className="btn-claim btn-wait"
                   onClick={() => socket?.emit('call_wait')}
@@ -828,11 +828,7 @@ export function App() {
               (roomState.turnPhase === 'draw' || roomState.turnPhase === 'claim') && (
                 <button
                   className="btn-primary"
-                  disabled={
-                    bufferCountdownMs > 0 ||
-                    roomState.bufferPausedBy.length > 0 ||
-                    (roomState.turnPhase === 'claim' && !claim)
-                  }
+                  disabled={!roomState.canDrawNow || bufferCountdownMs > 0}
                   onClick={() => socket?.emit('draw_tile')}
                 >
                   {roomState.bufferPausedBy.length > 0
@@ -850,15 +846,6 @@ export function App() {
             {isMyTurn && roomState.turnPhase === 'discard' && (
               <span className="discard-reminder">👆 Click a tile to discard</span>
             )}
-            <button
-              className={roomState.myAutoPass ? 'btn-autopass-on' : 'btn-secondary btn-sort'}
-              onClick={() =>
-                socket?.emit('set_auto_pass', { enabled: !roomState.myAutoPass })
-              }
-              title="Automatically pass Chow/Pong/Kong so you don't pause the table (never skips Win!)"
-            >
-              {roomState.myAutoPass ? '✓ Auto-Pass: ON' : 'Auto-Pass: OFF'}
-            </button>
             <button
               className="btn-secondary btn-sort"
               onClick={() => {

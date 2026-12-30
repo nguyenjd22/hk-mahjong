@@ -10,7 +10,6 @@ import {
   drawTile,
   expireDiscardBuffer,
   getChowOptions,
-  setAutoPass,
   sortHand,
   startGame,
   STARTING_MONEY,
@@ -41,7 +40,6 @@ function makeRoom(playerCount = 4): EngineRoom {
     flowers: [],
     melds: [],
     lastDrawnTileId: null,
-    autoPass: false,
   }));
 
   return {
@@ -713,36 +711,18 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
     expect(room.lastDrawWasReplacement).toBe(true);
   });
 
-  it('auto-passes Pong/Chow instantly when autoPass is enabled, but NEVER skips a Win', () => {
-    // 1) Auto-pass skips Pong/Chow with zero claim pause
-    const room1 = makeRoom(3);
-    room1.phase = 'playing';
-    room1.turnSeatIndex = 0;
-    room1.turnPhase = 'discard';
-    room1.wall = [makeTile('winds', 'W', 0)];
-
-    const fiveBamboo = makeTile('bamboo', '5', 0);
-    room1.players[0].hand = [fiveBamboo, makeTile('dots', '1', 0)];
-    room1.players[1].hand = [makeTile('bamboo', '4', 0), makeTile('bamboo', '6', 0)];
-    room1.players[2].hand = [makeTile('bamboo', '5', 1), makeTile('bamboo', '5', 2)];
-
-    setAutoPass(room1, 'p1', true);
-    setAutoPass(room1, 'p2', true);
-
-    discardTile(room1, 'p0', fiveBamboo.id);
-    expect(room1.turnPhase).toBe('draw'); // No claim pause!
-    expect(room1.turnSeatIndex).toBe(1);
-
-    // 2) Auto-pass STILL pauses and prompts when the player can Win
-    const room2 = makeRoom(2);
-    room2.phase = 'playing';
-    room2.turnSeatIndex = 0;
-    room2.turnPhase = 'discard';
-    room2.wall = [makeTile('winds', 'W', 0)];
+  it('never times out an available Win and blocks Draw Tile until the potential winner decides', () => {
+    const room = makeRoom(3);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'discard';
+    room.wall = [makeTile('winds', 'W', 0), makeTile('winds', 'N', 0)];
 
     const winTile = makeTile('dots', '9', 0);
-    room2.players[0].hand = [winTile, makeTile('winds', 'E', 0)];
-    room2.players[1].hand = [
+    room.players[0].hand = [winTile, makeTile('winds', 'E', 0)];
+    room.players[1].hand = [makeTile('bamboo', '1', 0)]; // Next player (no claim)
+    // Seat 2 (non-next player) can WIN on 9 Dots (Seven Pairs)
+    room.players[2].hand = [
       makeTile('dots', '1', 0), makeTile('dots', '1', 1),
       makeTile('dots', '3', 0), makeTile('dots', '3', 1),
       makeTile('bamboo', '4', 0), makeTile('bamboo', '4', 1),
@@ -752,10 +732,21 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
       makeTile('dots', '9', 1),
     ];
 
-    setAutoPass(room2, 'p1', true);
-    discardTile(room2, 'p0', winTile.id);
-    expect(room2.turnPhase).toBe('claim');
-    expect(buildViewForPlayer(room2, 'p1').myClaimOptions?.canWin).toBe(true);
+    discardTile(room, 'p0', winTile.id, Date.now());
+    expect(room.turnPhase).toBe('claim');
+
+    // Buffer expires -> Seat 2's Win MUST NOT auto-pass, and Seat 1 CANNOT draw!
+    expireDiscardBuffer(room);
+    expect(room.turnPhase).toBe('claim');
+    expect(buildViewForPlayer(room, 'p2').myClaimOptions?.canWin).toBe(true);
+    expect(buildViewForPlayer(room, 'p1').canDrawNow).toBe(false);
+    expect(drawTile(room, 'p1').ok).toBe(false);
+
+    // Seat 2 can still declare Win after the buffer expired
+    const winRes = submitClaim(room, 'p2', 'win');
+    expect(winRes.ok).toBe(true);
+    expect(room.phase).toBe('round_over');
+    expect(room.roundResult?.winnerPlayerId).toBe('p2');
   });
 
   it('enforces configurable draw buffer, auto-passes on expiry, and lets eligible players pause with Wait', () => {
