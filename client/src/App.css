@@ -637,6 +637,14 @@ button:disabled {
   gap: 0.45rem;
 }
 
+.hand-buttons-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex: 1 1 auto;
+}
+
 .my-wind-badge {
   background: #0e2a38;
 }
@@ -923,7 +931,7 @@ button:disabled {
     flex-wrap: wrap;
   }
 
-  .my-seat-header button,
+  .hand-buttons-row button,
   .hand-actions button,
   .discard-reminder {
     padding: 0.26rem 0.48rem;
@@ -944,6 +952,10 @@ button:disabled {
 
 /* Mobile Portrait: fit all 14 tiles strictly into 2 rows of 7 */
 @media (max-width: 768px) and (orientation: portrait) {
+  .hand-buttons-row {
+    width: 100%;
+  }
+
   .hand-tiles {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));

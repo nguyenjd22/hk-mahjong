@@ -683,20 +683,22 @@ export function App() {
                 <strong>{me.name} (You)</strong>
                 <span className="money-badge">${me.money}</span>
                 <span className="faan-badge">{me.visibleFaan} Faan</span>
-                <button
-                  className={roomState.myNoPongKong ? 'btn-strategy-on' : 'btn-secondary btn-sort'}
-                  onClick={() =>
-                    socket?.emit('set_no_pong_kong', { enabled: !roomState.myNoPongKong })
-                  }
-                  title="Skip Pong & Kong prompts so you don't leak pairs/triplets (never skips Win; Chow still allowed)"
-                >
-                  {roomState.myNoPongKong ? '🚫 No Pong/Kong: ON' : 'No Pong/Kong: OFF'}
-                </button>
               </>
             )}
           </div>
 
-          <div className="hand-actions">
+          <div className="hand-buttons-row">
+            <button
+              className={roomState.myNoPongKong ? 'btn-strategy-on' : 'btn-secondary btn-sort'}
+              onClick={() =>
+                socket?.emit('set_no_pong_kong', { enabled: !roomState.myNoPongKong })
+              }
+              title="Skip Pong & Kong prompts so you don't leak pairs/triplets (never skips Win; Chow still allowed)"
+            >
+              {roomState.myNoPongKong ? '🚫 No Pong/Kong: ON' : 'No Pong/Kong: OFF'}
+            </button>
+
+            <div className="hand-actions">
             {roomState.selfDrawWinPreview && (
               <button className="btn-claim btn-win" onClick={() => socket?.emit('declare_win')}>
                 Win! Self-Draw ({roomState.selfDrawWinPreview.cappedFaan} Faan)
@@ -729,6 +731,7 @@ export function App() {
             {isMyTurn && roomState.turnPhase === 'discard' && (
               <span className="discard-reminder">👆 Click a tile to discard</span>
             )}
+            </div>
           </div>
         </div>
 
