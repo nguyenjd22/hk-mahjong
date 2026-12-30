@@ -388,43 +388,52 @@ button:disabled {
   gap: 0.45rem;
 }
 
-.tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  width: 62px;
+.mj-tile {
+  display: inline-flex;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 7px;
+  box-shadow: 0 4px 0 #1e6b4c, 0 5px 8px rgba(0, 0, 0, 0.32);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.mj-tile:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.mj-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.mj-tile-hand {
+  width: 60px;
   height: 84px;
-  border-radius: 8px;
-  background: #fcfaf2;
-  color: #1c1c1c;
-  border: 1px solid #cfc6b2;
-  box-shadow: 0 3px 0 #b8ad94;
-  padding: 0.25rem;
 }
 
-.tile-discard {
-  width: 54px;
-  height: 74px;
-  opacity: 0.92;
+.mj-tile-discard {
+  width: 48px;
+  height: 67px;
+  box-shadow: 0 3px 0 #195940, 0 3px 5px rgba(0, 0, 0, 0.25);
 }
 
-.tile-symbol {
-  font-size: 2rem;
-  line-height: 1.1;
+.mj-tile-mini {
+  width: 28px;
+  height: 39px;
+  border-radius: 4px;
+  box-shadow: 0 2px 0 #164f38;
 }
 
-.tile-label {
-  font-size: 0.62rem;
-  text-align: center;
-  color: #444;
-  margin-top: 2px;
+.mj-tile-clickable {
+  cursor: pointer;
 }
 
-.tile-clickable:hover {
-  transform: translateY(-6px);
-  box-shadow: 0 7px 0 #b8ad94;
-  border-color: #f2c14e;
+.mj-tile-clickable:hover {
+  transform: translateY(-7px);
+  box-shadow: 0 10px 0 #1e6b4c, 0 12px 14px rgba(0, 0, 0, 0.4);
 }
 
 .hand-area {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import type { ClaimActionType, HouseRules, RoomStateView } from '@hk-mahjong/shared';
+import { MahjongTile } from './components/MahjongTile';
 
 const WIND_LABELS: Record<string, string> = {
   E: 'East 东',
@@ -236,26 +237,6 @@ export function App() {
                 </button>
               </div>
             </div>
-
-            <label className="rule-check">
-              <input
-                type="checkbox"
-                checked={roomState.rules.allowSevenPairs}
-                disabled={!isHost}
-                onChange={(e) => handleUpdateRules({ allowSevenPairs: e.target.checked })}
-              />
-              <span>Allow Seven Pairs (4 Faan)</span>
-            </label>
-
-            <label className="rule-check">
-              <input
-                type="checkbox"
-                checked={roomState.rules.allowThirteenOrphans}
-                disabled={!isHost}
-                onChange={(e) => handleUpdateRules({ allowThirteenOrphans: e.target.checked })}
-              />
-              <span>Allow 13 Orphans (Limit)</span>
-            </label>
           </div>
 
           {isHost ? (
@@ -305,10 +286,7 @@ export function App() {
                   <h3>Winning Hand</h3>
                   <div className="hand-tiles">
                     {res.winningHand.map((tile) => (
-                      <div key={tile.id} className="tile tile-discard">
-                        <span className="tile-symbol">{tile.symbol}</span>
-                        <span className="tile-label">{tile.label}</span>
-                      </div>
+                      <MahjongTile key={tile.id} tile={tile} size="discard" />
                     ))}
                   </div>
                 </div>
@@ -321,9 +299,7 @@ export function App() {
                     {res.winningMelds.map((m, idx) => (
                       <span key={idx} className="meld-group">
                         {m.tiles.map((t) => (
-                          <span key={t.id} className="mini-tile" title={t.label}>
-                            {t.symbol}
-                          </span>
+                          <MahjongTile key={t.id} tile={t} size="mini" />
                         ))}
                       </span>
                     ))}
@@ -407,9 +383,7 @@ export function App() {
                 <div className="seat-extras">
                   <span className="extras-label">Flowers:</span>
                   {p.flowers.map((f) => (
-                    <span key={f.id} className="mini-tile" title={f.label}>
-                      {f.symbol}
-                    </span>
+                    <MahjongTile key={f.id} tile={f} size="mini" />
                   ))}
                 </div>
               )}
@@ -420,9 +394,7 @@ export function App() {
                   {p.melds.map((m, idx) => (
                     <span key={idx} className="meld-group" title={m.type.toUpperCase()}>
                       {m.tiles.map((t) => (
-                        <span key={t.id} className="mini-tile" title={t.label}>
-                          {t.symbol}
-                        </span>
+                        <MahjongTile key={t.id} tile={t} size="mini" />
                       ))}
                     </span>
                   ))}
@@ -436,7 +408,7 @@ export function App() {
       {claim && (
         <section className="claim-bar">
           <div className="claim-info">
-            <span className="claim-tile-preview">{claim.discardTile.symbol}</span>
+            <MahjongTile tile={claim.discardTile} size="discard" />
             <div>
               <strong>{claim.fromPlayerName}</strong> discarded{' '}
               <strong>{claim.discardTile.label}</strong>
@@ -486,14 +458,12 @@ export function App() {
         ) : (
           <div className="tile-grid">
             {roomState.discards.map((d, idx) => (
-              <div
+              <MahjongTile
                 key={`${d.tile.id}-${idx}`}
-                className="tile tile-discard"
+                tile={d.tile}
+                size="discard"
                 title={`${d.tile.label} by ${d.playerName}`}
-              >
-                <span className="tile-symbol">{d.tile.symbol}</span>
-                <span className="tile-label">{d.tile.label}</span>
-              </div>
+              />
             ))}
           </div>
         )}
@@ -520,16 +490,14 @@ export function App() {
           {roomState.myHand.map((tile) => {
             const canDiscard = isMyTurn && roomState.turnPhase === 'discard';
             return (
-              <button
+              <MahjongTile
                 key={tile.id}
-                className={`tile tile-hand ${canDiscard ? 'tile-clickable' : ''}`}
-                disabled={!canDiscard}
+                tile={tile}
+                size="hand"
+                clickable={canDiscard}
                 onClick={() => socket?.emit('discard_tile', { tileId: tile.id })}
                 title={canDiscard ? `Discard ${tile.label}` : tile.label}
-              >
-                <span className="tile-symbol">{tile.symbol}</span>
-                <span className="tile-label">{tile.label}</span>
-              </button>
+              />
             );
           })}
         </div>

@@ -440,4 +440,77 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
     expect(room.roundWind).toBe('S');
     expect(buildViewForPlayer(room, 'p0').players.map((p) => p.seatWind)).toEqual(['E', 'S']);
   });
+
+  it('strictly enforces Sik (Win) > Pong > Chow when all three compete on the same discard', () => {
+    const setupThreeWayContest = () => {
+      const room = makeRoom(4);
+      room.phase = 'playing';
+      room.turnSeatIndex = 0;
+      room.turnPhase = 'discard';
+      room.wall = [makeTile('winds', 'W', 0)];
+
+      const fiveBamboo = makeTile('bamboo', '5', 0);
+      const fourBamboo = makeTile('bamboo', '4', 0);
+      const sixBamboo = makeTile('bamboo', '6', 0);
+
+      // Seat 0 discards 5 Bamboo
+      room.players[0].hand = [fiveBamboo, makeTile('dots', '1', 0)];
+      // Seat 1 (next player) can Chow 4-5-6 Bamboo
+      room.players[1].hand = [fourBamboo, sixBamboo, makeTile('dots', '2', 0)];
+      // Seat 2 can Pong 5 Bamboo
+      room.players[2].hand = [
+        makeTile('bamboo', '5', 1),
+        makeTile('bamboo', '5', 2),
+        makeTile('dots', '3', 0),
+      ];
+      // Seat 3 can Sik (Win) on 5 Bamboo (Seven Pairs = 4 Faan >= 1 minFaan)
+      room.players[3].hand = [
+        makeTile('dots', '1', 1), makeTile('dots', '1', 2),
+        makeTile('dots', '3', 1), makeTile('dots', '3', 2),
+        makeTile('bamboo', '2', 0), makeTile('bamboo', '2', 1),
+        makeTile('bamboo', '8', 0), makeTile('bamboo', '8', 1),
+        makeTile('characters', '4', 0), makeTile('characters', '4', 1),
+        makeTile('winds', 'N', 0), makeTile('winds', 'N', 1),
+        makeTile('bamboo', '5', 3),
+      ];
+
+      discardTile(room, 'p0', fiveBamboo.id);
+      return { room, fourBamboo, sixBamboo };
+    };
+
+    // 1) All three claim in reverse priority order (Chow -> Pong -> Win): Win MUST beat Pong and Chow
+    {
+      const { room, fourBamboo, sixBamboo } = setupThreeWayContest();
+      expect(submitClaim(room, 'p1', 'chow', [fourBamboo.id, sixBamboo.id]).resolved).toBe(false);
+      expect(submitClaim(room, 'p2', 'pong').resolved).toBe(false); // Must still wait for Seat 3's Win!
+      const winRes = submitClaim(room, 'p3', 'win');
+      expect(winRes.resolved).toBe(true);
+      expect(room.phase).toBe('round_over');
+      expect(room.roundResult?.winnerPlayerId).toBe('p3');
+    }
+
+    // 2) Win passes, Pong and Chow both claim: Pong MUST beat Chow
+    {
+      const { room, fourBamboo, sixBamboo } = setupThreeWayContest();
+      expect(submitClaim(room, 'p1', 'chow', [fourBamboo.id, sixBamboo.id]).resolved).toBe(false);
+      expect(submitClaim(room, 'p2', 'pong').resolved).toBe(false);
+      const passRes = submitClaim(room, 'p3', 'pass');
+      expect(passRes.resolved).toBe(true);
+      expect(room.phase).toBe('playing');
+      expect(room.turnSeatIndex).toBe(2);
+      expect(room.players[2].melds[0].type).toBe('pong');
+    }
+
+    // 3) Both Win and Pong pass: Chow succeeds
+    {
+      const { room, fourBamboo, sixBamboo } = setupThreeWayContest();
+      expect(submitClaim(room, 'p1', 'chow', [fourBamboo.id, sixBamboo.id]).resolved).toBe(false);
+      expect(submitClaim(room, 'p2', 'pass').resolved).toBe(false);
+      const passRes = submitClaim(room, 'p3', 'pass');
+      expect(passRes.resolved).toBe(true);
+      expect(room.phase).toBe('playing');
+      expect(room.turnSeatIndex).toBe(1);
+      expect(room.players[1].melds[0].type).toBe('chow');
+    }
+  });
 });
