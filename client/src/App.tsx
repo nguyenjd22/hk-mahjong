@@ -549,6 +549,15 @@ export function App() {
 
   // 4) Table screen: Live game with Flowers, Melds, and Claim Window
   const claim = roomState.myClaimOptions;
+  // Hide claim pauses from non-claiming players by advancing the visual turn highlight smoothly
+  const displayTurnSeatIndex =
+    roomState.turnPhase === 'claim'
+      ? (roomState.turnSeatIndex + 1) % roomState.players.length
+      : roomState.turnSeatIndex;
+  const displayActivePlayer = roomState.players.find(
+    (p) => p.seatIndex === displayTurnSeatIndex
+  );
+  const isMyVisualTurn = me !== undefined && displayTurnSeatIndex === me.seatIndex;
 
   return (
     <div className="table-page">
@@ -571,10 +580,14 @@ export function App() {
           </button>
         </div>
         <div className="turn-banner">
-          {roomState.turnPhase === 'claim' ? (
-            <strong>
-              {claim ? 'Claim window — choose an action!' : 'Waiting for claim responses...'}
-            </strong>
+          {claim ? (
+            <strong>Claim available — choose an action!</strong>
+          ) : roomState.turnPhase === 'claim' ? (
+            isMyVisualTurn ? (
+              <strong>Your Turn — Draw a tile</strong>
+            ) : (
+              <span>Waiting for {displayActivePlayer?.name ?? '...'} (draw)</span>
+            )
           ) : isMyTurn ? (
             <strong>
               Your Turn —{' '}
@@ -598,7 +611,7 @@ export function App() {
         {roomState.players
           .filter((p) => p.playerId !== roomState.myPlayerId)
           .map((p) => {
-            const active = p.seatIndex === roomState.turnSeatIndex && roomState.turnPhase !== 'claim';
+            const active = p.seatIndex === displayTurnSeatIndex;
             return (
               <div key={p.playerId} className={`seat-pill ${active ? 'seat-active' : ''}`}>
                 <div className="seat-top-row">
@@ -713,7 +726,7 @@ export function App() {
         </section>
       )}
 
-      <footer className={`hand-area ${isMyTurn && roomState.turnPhase !== 'claim' ? 'hand-area-active' : ''}`}>
+      <footer className={`hand-area ${isMyVisualTurn ? 'hand-area-active' : ''}`}>
         <div className="hand-controls">
           <div className="my-seat-header">
             {me && (
@@ -760,6 +773,15 @@ export function App() {
             {isMyTurn && roomState.turnPhase === 'discard' && (
               <span className="discard-reminder">👆 Click a tile to discard</span>
             )}
+            <button
+              className={roomState.myAutoPass ? 'btn-autopass-on' : 'btn-secondary btn-sort'}
+              onClick={() =>
+                socket?.emit('set_auto_pass', { enabled: !roomState.myAutoPass })
+              }
+              title="Automatically pass Chow/Pong/Kong so you don't pause the table (never skips Win!)"
+            >
+              {roomState.myAutoPass ? '✓ Auto-Pass: ON' : 'Auto-Pass: OFF'}
+            </button>
             <button
               className="btn-secondary btn-sort"
               onClick={() => {

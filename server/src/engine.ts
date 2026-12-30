@@ -36,6 +36,7 @@ export interface EnginePlayer {
   flowers: Tile[];
   melds: Meld[];
   lastDrawnTileId: string | null;
+  autoPass: boolean;
 }
 
 export interface EligibleClaim {
@@ -463,10 +464,12 @@ export function getEligibleClaims(
     const canWin = winPreview !== null;
 
     const matchingCount = player.hand.filter((t) => isSameTileKind(t, discardTile)).length;
-    const canPong = matchingCount >= 2;
-    const canKong = matchingCount >= 3;
+    const canPong = !player.autoPass && matchingCount >= 2;
+    const canKong = !player.autoPass && matchingCount >= 3;
     const chowOptions =
-      player.seatIndex === nextSeatIndex ? getChowOptions(player.hand, discardTile) : [];
+      !player.autoPass && player.seatIndex === nextSeatIndex
+        ? getChowOptions(player.hand, discardTile)
+        : [];
 
     if (canWin || canPong || canKong || chowOptions.length > 0) {
       eligible.set(player.playerId, { canWin, winPreview, canPong, canKong, chowOptions });
@@ -474,6 +477,27 @@ export function getEligibleClaims(
   }
 
   return eligible;
+}
+
+export function setAutoPass(
+  room: EngineRoom,
+  playerId: string,
+  enabled: boolean
+): { ok: boolean } {
+  const player = room.players.find((p) => p.playerId === playerId);
+  if (!player) return { ok: false };
+
+  player.autoPass = Boolean(enabled);
+
+  // If enabling Auto-Pass while a non-win claim prompt is open for this player, pass immediately
+  if (player.autoPass && room.turnPhase === 'claim' && room.pendingClaim) {
+    const elig = room.pendingClaim.eligible.get(playerId);
+    if (elig && !elig.canWin && !room.pendingClaim.responses.has(playerId)) {
+      submitClaim(room, playerId, 'pass');
+    }
+  }
+
+  return { ok: true };
 }
 
 export function startGame(room: EngineRoom, customWall?: Tile[]): { ok: boolean; error?: string } {
@@ -926,6 +950,7 @@ export function buildViewForPlayer(room: EngineRoom, playerId: string): RoomStat
     myPlayerId: playerId,
     myHand: me ? me.hand : [],
     myLastDrawnTileId: me ? me.lastDrawnTileId : null,
+    myAutoPass: me ? me.autoPass : false,
     turnSeatIndex: room.turnSeatIndex,
     turnPhase: room.turnPhase,
     lastDrawnFlower: room.lastDrawnFlower,

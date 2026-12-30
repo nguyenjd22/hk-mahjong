@@ -13,6 +13,7 @@ import {
   declareSelfKong,
   discardTile,
   drawTile,
+  setAutoPass,
   startGame,
   STARTING_MONEY,
   submitClaim,
@@ -102,6 +103,7 @@ io.on('connection', (socket) => {
             flowers: [],
             melds: [],
             lastDrawnTileId: null,
+            autoPass: false,
           },
         ],
         wall: [],
@@ -176,6 +178,7 @@ io.on('connection', (socket) => {
         flowers: [],
         melds: [],
         lastDrawnTileId: null,
+        autoPass: false,
       });
 
       currentRoomCode = code;
@@ -239,6 +242,17 @@ io.on('connection', (socket) => {
     console.log(
       `[declare_self_kong] room=${room.roomCode} player=${player?.name} kind=${res.kind} tile=${res.label}`
     );
+    broadcastRoomState(io, room);
+  });
+
+  socket.on('set_auto_pass', ({ enabled }: { enabled: boolean }) => {
+    if (!currentRoomCode || !currentPlayerId) return;
+    const room = rooms.get(currentRoomCode);
+    if (!room) return;
+
+    const res = setAutoPass(room, currentPlayerId, enabled);
+    if (!res.ok) return;
+
     broadcastRoomState(io, room);
   });
 

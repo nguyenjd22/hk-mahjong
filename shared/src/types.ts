@@ -116,6 +116,7 @@ export interface RoomStateView {
   myPlayerId: string;
   myHand: Tile[];               // Private: only sent to the owning player (auto-sorted)
   myLastDrawnTileId: string | null; // Highlighted red in your hand until you discard
+  myAutoPass: boolean;          // Private: when true, auto-passes Chow/Pong/Kong (never Win)
   turnSeatIndex: number;        // Which seat's turn it is
   turnPhase: 'draw' | 'replacement_draw' | 'discard' | 'claim';
   /** Present during 'replacement_draw' so the UI can show which flower triggered Bou Fa */
