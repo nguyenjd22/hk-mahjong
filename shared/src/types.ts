@@ -21,7 +21,6 @@ export interface Meld {
 export interface HouseRules {
   minFaan: number;               // e.g. 0, 1, or 3
   maxFaan: number;               // e.g. 8 or 10
-  discardBufferSeconds: number;  // e.g. 0, 2, 3, or 5 seconds before Draw unlocks
   allowSevenPairs: boolean;      // 7 pairs = 4 faan
   allowThirteenOrphans: boolean; // 13 orphans = maxFaan
 }
@@ -63,8 +62,6 @@ export interface ClaimOptionsForPlayer {
   chowOptions: ChowOption[];
   /** True once this player has already submitted their choice for the current discard */
   hasResponded: boolean;
-  /** True if this player already clicked Wait on the current discard */
-  hasWaited: boolean;
 }
 
 export interface PublicPlayer {
@@ -119,16 +116,14 @@ export interface RoomStateView {
   myPlayerId: string;
   myHand: Tile[];               // Private: only sent to the owning player (auto-sorted)
   myLastDrawnTileId: string | null; // Highlighted red in your hand until you discard
+  /** Private strategy toggle: skips Pong/Kong prompts (never skips Win; Chow still allowed) */
+  myNoPongKong: boolean;
   /** True when this player is allowed to click Draw Tile right now */
   canDrawNow: boolean;
   turnSeatIndex: number;        // Which seat's turn it is
   turnPhase: 'draw' | 'replacement_draw' | 'discard' | 'claim';
   /** Present during 'replacement_draw' so the UI can show which flower triggered Bou Fa */
   lastDrawnFlower: Tile | null;
-  /** Milliseconds remaining in the post-discard buffer before Draw Tile unlocks (0 if unlocked or paused) */
-  bufferRemainingMs: number;
-  /** Names of players who clicked Wait to pause the claim timer */
-  bufferPausedBy: string[];
   wallRemaining: number;
   discards: DiscardEntry[];
   /** Present only when turnPhase === 'claim' and THIS player is eligible to claim */

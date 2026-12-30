@@ -69,7 +69,6 @@ export function App() {
     tileId: string;
     side: 'before' | 'after';
   } | null>(null);
-  const [bufferCountdownMs, setBufferCountdownMs] = useState(0);
   const isTouchDevice = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
     []
@@ -223,23 +222,6 @@ export function App() {
     roomState?.phase === 'playing' &&
     me !== undefined &&
     roomState.turnSeatIndex === me.seatIndex;
-
-  // Smooth client-side countdown synced from server's bufferRemainingMs
-  useEffect(() => {
-    const ms = roomState?.bufferRemainingMs ?? 0;
-    if (ms <= 0 || (roomState?.bufferPausedBy.length ?? 0) > 0) {
-      setBufferCountdownMs(0);
-      return;
-    }
-    const deadline = Date.now() + ms;
-    setBufferCountdownMs(ms);
-    const id = window.setInterval(() => {
-      const left = Math.max(0, deadline - Date.now());
-      setBufferCountdownMs(left);
-      if (left <= 0) window.clearInterval(id);
-    }, 150);
-    return () => window.clearInterval(id);
-  }, [roomState]);
 
   // Clear any in-progress reorder selection as soon as it becomes your turn
   useEffect(() => {
@@ -433,22 +415,6 @@ export function App() {
                 >
                   10 Faan
                 </button>
-              </div>
-            </div>
-
-            <div className="rule-row">
-              <span>Draw Buffer</span>
-              <div className="rule-toggle">
-                {[0, 2, 3, 5].map((sec) => (
-                  <button
-                    key={sec}
-                    className={roomState.rules.discardBufferSeconds === sec ? 'pill-active' : 'pill'}
-                    disabled={!isHost}
-                    onClick={() => handleUpdateRules({ discardBufferSeconds: sec })}
-                  >
-                    {sec === 0 ? 'Off' : `${sec}s`}
-                  </button>
-                ))}
               </div>
             </div>
           </div>
@@ -655,12 +621,6 @@ export function App() {
         </div>
       </header>
       {roomState.lastEvent && <div className="event-strip">{roomState.lastEvent}</div>}
-      {roomState.bufferPausedBy.length > 0 && (
-        <div className="wait-banner">
-          ⏸ <strong>{roomState.bufferPausedBy.join(', ')}</strong> called Wait — timer paused while
-          deciding...
-        </div>
-      )}
 
       <section className="seats-bar">
         {roomState.players
@@ -773,15 +733,6 @@ export function App() {
                   Chow ({opt.label})
                 </button>
               ))}
-              {!claim.hasWaited && !claim.canWin && bufferCountdownMs > 0 && (
-                <button
-                  className="btn-claim btn-wait"
-                  onClick={() => socket?.emit('call_wait')}
-                  title="Pause the countdown timer for everyone while you decide"
-                >
-                  ⏸ Wait
-                </button>
-              )}
               <button className="btn-secondary" onClick={() => handleClaim('pass')}>
                 Pass
               </button>
@@ -828,14 +779,10 @@ export function App() {
               (roomState.turnPhase === 'draw' || roomState.turnPhase === 'claim') && (
                 <button
                   className="btn-primary"
-                  disabled={!roomState.canDrawNow || bufferCountdownMs > 0}
+                  disabled={!roomState.canDrawNow}
                   onClick={() => socket?.emit('draw_tile')}
                 >
-                  {roomState.bufferPausedBy.length > 0
-                    ? 'Draw Tile (Paused)'
-                    : bufferCountdownMs > 0
-                    ? `Draw Tile (${Math.ceil(bufferCountdownMs / 1000)}s)`
-                    : 'Draw Tile'}
+                  Draw Tile
                 </button>
               )}
             {isMyTurn && roomState.turnPhase === 'replacement_draw' && (
@@ -846,6 +793,15 @@ export function App() {
             {isMyTurn && roomState.turnPhase === 'discard' && (
               <span className="discard-reminder">👆 Click a tile to discard</span>
             )}
+            <button
+              className={roomState.myNoPongKong ? 'btn-strategy-on' : 'btn-secondary btn-sort'}
+              onClick={() =>
+                socket?.emit('set_no_pong_kong', { enabled: !roomState.myNoPongKong })
+              }
+              title="Skip Pong & Kong prompts so you don't leak pairs/triplets (never skips Win; Chow still allowed)"
+            >
+              {roomState.myNoPongKong ? '🚫 No Pong/Kong: ON' : 'No Pong/Kong: OFF'}
+            </button>
             <button
               className="btn-secondary btn-sort"
               onClick={() => {

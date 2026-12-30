@@ -286,22 +286,6 @@ button:disabled {
   background: #7ef2a9;
 }
 
-.btn-wait {
-  background: #fbbf24;
-  color: #1c1917;
-  font-weight: 800;
-}
-
-.wait-banner {
-  background: #78350f;
-  color: #fef3c7;
-  border: 1px solid #fbbf24;
-  border-radius: 10px;
-  padding: 0.55rem 0.9rem;
-  font-size: 0.92rem;
-  text-align: center;
-}
-
 .btn-win {
   background: #ff5c5c;
   color: #fff;
@@ -694,6 +678,14 @@ button:disabled {
 }
 
 .btn-sort {
+  padding: 0.45rem 0.8rem;
+  font-size: 0.85rem;
+}
+
+.btn-strategy-on {
+  background: #f59e0b;
+  color: #1c1917;
+  font-weight: 800;
   padding: 0.45rem 0.8rem;
   font-size: 0.85rem;
 }

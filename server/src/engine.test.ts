@@ -2,14 +2,13 @@ import { describe, it, expect } from 'vitest';
 import type { Suit, Tile } from '@hk-mahjong/shared';
 import {
   buildViewForPlayer,
-  callWait,
   createDefaultRules,
   declareSelfDrawWin,
   declareSelfKong,
   discardTile,
   drawTile,
-  expireDiscardBuffer,
   getChowOptions,
+  setNoPongKong,
   sortHand,
   startGame,
   STARTING_MONEY,
@@ -40,6 +39,7 @@ function makeRoom(playerCount = 4): EngineRoom {
     flowers: [],
     melds: [],
     lastDrawnTileId: null,
+    noPongKong: false,
   }));
 
   return {
@@ -58,8 +58,6 @@ function makeRoom(playerCount = 4): EngineRoom {
     lastDrawnFlower: null,
     canSelfDrawNow: false,
     lastDrawWasReplacement: false,
-    bufferEndsAt: null,
-    bufferPausedBy: [],
     pendingClaim: null,
     roundResult: null,
     lastEvent: null,
@@ -333,7 +331,6 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
     expect(room.rules).toEqual({
       minFaan: 0,
       maxFaan: 10,
-      discardBufferSeconds: 3,
       allowSevenPairs: false,
       allowThirteenOrphans: true,
     });
@@ -711,18 +708,42 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
     expect(room.lastDrawWasReplacement).toBe(true);
   });
 
-  it('never times out an available Win and blocks Draw Tile until the potential winner decides', () => {
-    const room = makeRoom(3);
-    room.phase = 'playing';
-    room.turnSeatIndex = 0;
-    room.turnPhase = 'discard';
-    room.wall = [makeTile('winds', 'W', 0), makeTile('winds', 'N', 0)];
+  it('skips Pong/Kong when No Pong/Kong strategy is ON, while still allowing Chow and Win', () => {
+    // 1) Non-next player with No Pong/Kong ON does NOT pause the game for Pong/Kong
+    const room1 = makeRoom(3);
+    room1.phase = 'playing';
+    room1.turnSeatIndex = 0;
+    room1.turnPhase = 'discard';
+    room1.wall = [makeTile('winds', 'W', 0)];
+
+    const fiveBamboo = makeTile('bamboo', '5', 0);
+    room1.players[0].hand = [fiveBamboo, makeTile('dots', '1', 0)];
+    room1.players[1].hand = [makeTile('bamboo', '4', 0), makeTile('bamboo', '6', 0)]; // Next player can Chow
+    room1.players[2].hand = [
+      makeTile('bamboo', '5', 1),
+      makeTile('bamboo', '5', 2),
+      makeTile('bamboo', '5', 3),
+    ]; // Would normally be able to Pong & Kong
+
+    setNoPongKong(room1, 'p2', true);
+    discardTile(room1, 'p0', fiveBamboo.id);
+
+    // Seat 2 is skipped completely; Seat 1 still gets Chow AND can click Draw Tile directly!
+    expect(buildViewForPlayer(room1, 'p2').myClaimOptions).toBeNull();
+    expect(buildViewForPlayer(room1, 'p1').myClaimOptions?.chowOptions).toHaveLength(1);
+    expect(buildViewForPlayer(room1, 'p1').canDrawNow).toBe(true);
+
+    // 2) No Pong/Kong NEVER skips a Win!
+    const room2 = makeRoom(3);
+    room2.phase = 'playing';
+    room2.turnSeatIndex = 0;
+    room2.turnPhase = 'discard';
+    room2.wall = [makeTile('winds', 'W', 0)];
 
     const winTile = makeTile('dots', '9', 0);
-    room.players[0].hand = [winTile, makeTile('winds', 'E', 0)];
-    room.players[1].hand = [makeTile('bamboo', '1', 0)]; // Next player (no claim)
-    // Seat 2 (non-next player) can WIN on 9 Dots (Seven Pairs)
-    room.players[2].hand = [
+    room2.players[0].hand = [winTile, makeTile('winds', 'E', 0)];
+    room2.players[1].hand = [makeTile('bamboo', '1', 0)];
+    room2.players[2].hand = [
       makeTile('dots', '1', 0), makeTile('dots', '1', 1),
       makeTile('dots', '3', 0), makeTile('dots', '3', 1),
       makeTile('bamboo', '4', 0), makeTile('bamboo', '4', 1),
@@ -732,113 +753,39 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
       makeTile('dots', '9', 1),
     ];
 
-    discardTile(room, 'p0', winTile.id, Date.now());
-    expect(room.turnPhase).toBe('claim');
-
-    // Buffer expires -> Seat 2's Win MUST NOT auto-pass, and Seat 1 CANNOT draw!
-    expireDiscardBuffer(room);
-    expect(room.turnPhase).toBe('claim');
-    expect(buildViewForPlayer(room, 'p2').myClaimOptions?.canWin).toBe(true);
-    expect(buildViewForPlayer(room, 'p1').canDrawNow).toBe(false);
-    expect(drawTile(room, 'p1').ok).toBe(false);
-
-    // Seat 2 can still declare Win after the buffer expired
-    const winRes = submitClaim(room, 'p2', 'win');
-    expect(winRes.ok).toBe(true);
-    expect(room.phase).toBe('round_over');
-    expect(room.roundResult?.winnerPlayerId).toBe('p2');
+    setNoPongKong(room2, 'p2', true);
+    discardTile(room2, 'p0', winTile.id);
+    expect(room2.turnPhase).toBe('claim');
+    expect(buildViewForPlayer(room2, 'p2').myClaimOptions?.canWin).toBe(true);
+    expect(buildViewForPlayer(room2, 'p1').canDrawNow).toBe(false);
+    expect(drawTile(room2, 'p1').ok).toBe(false);
   });
 
-  it('enforces configurable draw buffer, auto-passes on expiry, and lets eligible players pause with Wait', () => {
+  it('lets the next player click Draw Tile directly to implicitly pass their own Chow/Pong', () => {
     const room = makeRoom(3);
-    expect(updateRules(room, 'p0', { discardBufferSeconds: 3 }).ok).toBe(true);
     room.phase = 'playing';
     room.turnSeatIndex = 0;
     room.turnPhase = 'discard';
     room.wall = [makeTile('winds', 'W', 0), makeTile('winds', 'N', 0)];
 
-    // 1) Discard with NO claims still starts a 3s buffer blocking early Draw
-    const noClaimTile = makeTile('winds', 'E', 0);
-    room.players[0].hand = [noClaimTile, makeTile('dots', '1', 0)];
-    room.players[1].hand = [makeTile('bamboo', '2', 0)];
+    const fiveBamboo = makeTile('bamboo', '5', 0);
+    room.players[0].hand = [fiveBamboo, makeTile('dots', '1', 0)];
+    room.players[1].hand = [
+      makeTile('bamboo', '4', 0),
+      makeTile('bamboo', '5', 1),
+      makeTile('bamboo', '5', 2),
+      makeTile('bamboo', '6', 0),
+    ];
     room.players[2].hand = [makeTile('characters', '9', 0)];
 
-    discardTile(room, 'p0', noClaimTile.id, Date.now());
-    expect(room.turnPhase).toBe('draw');
-    expect(room.bufferEndsAt).not.toBeNull();
-    expect(drawTile(room, 'p1').ok).toBe(false); // Blocked during buffer!
+    discardTile(room, 'p0', fiveBamboo.id);
+    expect(buildViewForPlayer(room, 'p1').myClaimOptions?.canPong).toBe(true);
+    expect(buildViewForPlayer(room, 'p1').canDrawNow).toBe(true);
 
-    // Once buffer expires, Draw succeeds
-    expireDiscardBuffer(room);
-    expect(room.bufferEndsAt).toBeNull();
-    expect(drawTile(room, 'p1').ok).toBe(true);
-
-    // 2) Discard WITH claim: non-eligible player cannot Wait; eligible player CAN Wait and pauses timer
-    const fiveDots = makeTile('dots', '5', 0);
-    room.players[1].hand = [fiveDots, makeTile('bamboo', '2', 0)];
-    room.players[2].hand = [makeTile('dots', '5', 1), makeTile('dots', '5', 2)]; // Can Pong!
-    room.players[0].hand = [makeTile('characters', '1', 0)]; // No claim
-
-    discardTile(room, 'p1', fiveDots.id, Date.now());
-    expect(room.turnPhase).toBe('claim');
-    expect(callWait(room, 'p0').ok).toBe(false); // Non-eligible player cannot call Wait!
-
-    const waitRes = callWait(room, 'p2');
-    expect(waitRes.ok).toBe(true);
-    expect(room.bufferEndsAt).toBeNull();
-    expect(buildViewForPlayer(room, 'p0').bufferPausedBy).toEqual(['Player 2']);
-
-    // Calling expireDiscardBuffer while paused does NOT auto-pass Player 2
-    expect(expireDiscardBuffer(room).changed).toBe(false);
-    expect(room.turnPhase).toBe('claim');
-
-    // Player 2 decides to Pong -> clears pause and resolves
-    submitClaim(room, 'p2', 'pong');
-    expect(room.turnPhase).toBe('discard');
-    expect(room.turnSeatIndex).toBe(2);
-    expect(buildViewForPlayer(room, 'p0').bufferPausedBy).toEqual([]);
-  });
-
-  it('keeps Pong/Chow open for the next player after buffer expires until they claim or click Draw Tile', () => {
-    const setupRoom = () => {
-      const room = makeRoom(3);
-      room.phase = 'playing';
-      room.turnSeatIndex = 0;
-      room.turnPhase = 'discard';
-      room.wall = [makeTile('winds', 'W', 0), makeTile('winds', 'N', 0)];
-
-      const fiveBamboo = makeTile('bamboo', '5', 0);
-      room.players[0].hand = [fiveBamboo, makeTile('dots', '1', 0)];
-      // Seat 1 (NEXT player) can BOTH Pong and Chow 5 Bamboo
-      room.players[1].hand = [
-        makeTile('bamboo', '4', 0),
-        makeTile('bamboo', '5', 1),
-        makeTile('bamboo', '5', 2),
-        makeTile('bamboo', '6', 0),
-      ];
-      room.players[2].hand = [makeTile('characters', '9', 0)];
-
-      discardTile(room, 'p0', fiveBamboo.id, Date.now());
-      expireDiscardBuffer(room);
-      return room;
-    };
-
-    // Case 1: After timer expires, Seat 1 STILL has Pong & Chow available and can Pong!
-    const room1 = setupRoom();
-    const view1 = buildViewForPlayer(room1, 'p1');
-    expect(view1.myClaimOptions?.canPong).toBe(true);
-    expect(view1.myClaimOptions?.chowOptions).toHaveLength(1);
-    const pongRes = submitClaim(room1, 'p1', 'pong');
-    expect(pongRes.ok).toBe(true);
-    expect(room1.turnPhase).toBe('discard');
-    expect(room1.players[1].melds[0].type).toBe('pong');
-
-    // Case 2: Or Seat 1 can simply click Draw Tile directly (implicit pass + draw in 1 click)
-    const room2 = setupRoom();
-    const drawRes = drawTile(room2, 'p1');
+    const drawRes = drawTile(room, 'p1');
     expect(drawRes.ok).toBe(true);
-    expect(room2.turnPhase).toBe('discard');
-    expect(room2.turnSeatIndex).toBe(1);
-    expect(room2.pendingClaim).toBeNull();
+    expect(room.turnPhase).toBe('discard');
+    expect(room.turnSeatIndex).toBe(1);
+    expect(room.pendingClaim).toBeNull();
   });
 });

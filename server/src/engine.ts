@@ -36,6 +36,7 @@ export interface EnginePlayer {
   flowers: Tile[];
   melds: Meld[];
   lastDrawnTileId: string | null;
+  noPongKong: boolean;
 }
 
 export interface EligibleClaim {
@@ -82,10 +83,6 @@ export interface EngineRoom {
   canSelfDrawNow: boolean;
   /** True if the current tile was drawn from the back of the wall after a Flower or Kong */
   lastDrawWasReplacement: boolean;
-  /** Epoch ms when the post-discard draw buffer expires (null if none or paused by Wait) */
-  bufferEndsAt: number | null;
-  /** Player IDs who clicked Wait during the current claim window */
-  bufferPausedBy: string[];
   pendingClaim: PendingClaim | null;
   roundResult: RoundResult | null;
   lastEvent: string | null;
@@ -192,9 +189,6 @@ export function updateRules(
     if (room.rules.minFaan > room.rules.maxFaan) {
       room.rules.minFaan = room.rules.maxFaan;
     }
-  }
-  if (patch.discardBufferSeconds !== undefined) {
-    room.rules.discardBufferSeconds = Math.max(0, Math.min(Math.round(patch.discardBufferSeconds), 15));
   }
   if (patch.allowSevenPairs !== undefined) {
     room.rules.allowSevenPairs = Boolean(patch.allowSevenPairs);
@@ -470,8 +464,8 @@ export function getEligibleClaims(
     const canWin = winPreview !== null;
 
     const matchingCount = player.hand.filter((t) => isSameTileKind(t, discardTile)).length;
-    const canPong = matchingCount >= 2;
-    const canKong = matchingCount >= 3;
+    const canPong = !player.noPongKong && matchingCount >= 2;
+    const canKong = !player.noPongKong && matchingCount >= 3;
     const chowOptions =
       player.seatIndex === nextSeatIndex ? getChowOptions(player.hand, discardTile) : [];
 
@@ -481,6 +475,32 @@ export function getEligibleClaims(
   }
 
   return eligible;
+}
+
+export function setNoPongKong(
+  room: EngineRoom,
+  playerId: string,
+  enabled: boolean
+): { ok: boolean } {
+  const player = room.players.find((p) => p.playerId === playerId);
+  if (!player) return { ok: false };
+
+  player.noPongKong = Boolean(enabled);
+
+  // If enabling No Pong/Kong while a Pong/Kong-only prompt is currently open for this player, pass immediately
+  if (player.noPongKong && room.turnPhase === 'claim' && room.pendingClaim) {
+    const elig = room.pendingClaim.eligible.get(playerId);
+    if (
+      elig &&
+      !elig.canWin &&
+      elig.chowOptions.length === 0 &&
+      !room.pendingClaim.responses.has(playerId)
+    ) {
+      submitClaim(room, playerId, 'pass');
+    }
+  }
+
+  return { ok: true };
 }
 
 export function startGame(room: EngineRoom, customWall?: Tile[]): { ok: boolean; error?: string } {
@@ -513,8 +533,6 @@ export function startGame(room: EngineRoom, customWall?: Tile[]): { ok: boolean;
   room.lastDrawnFlower = null;
   room.canSelfDrawNow = true;
   room.lastDrawWasReplacement = false;
-  room.bufferEndsAt = null;
-  room.bufferPausedBy = [];
   room.pendingClaim = null;
   room.roundResult = null;
 
@@ -522,6 +540,7 @@ export function startGame(room: EngineRoom, customWall?: Tile[]): { ok: boolean;
     player.flowers = [];
     player.melds = [];
     player.lastDrawnTileId = null;
+    player.noPongKong = false;
     const count = player.seatIndex === room.dealerSeatIndex ? 14 : 13;
     player.hand = room.wall.splice(0, count);
   }
@@ -539,15 +558,9 @@ export function drawTile(
   room: EngineRoom,
   playerId: string
 ): { ok: boolean; error?: string; drawn?: Tile; flowersDrawn?: Tile[] } {
-  // Allow the next player in turn order to click Draw Tile directly after the buffer expires
-  // even if their own Chow/Pong/Kong/Win claim bar is still open (acts as an implicit Pass + Draw).
-  if (
-    room.phase === 'playing' &&
-    room.turnPhase === 'claim' &&
-    room.pendingClaim &&
-    room.bufferEndsAt === null &&
-    room.bufferPausedBy.length === 0
-  ) {
+  // Allow the next player in turn order to click Draw Tile directly when no other player
+  // has an unresolved claim (acts as an implicit 1-click Pass + Draw for their own Chow/Pong/Win).
+  if (room.phase === 'playing' && room.turnPhase === 'claim' && room.pendingClaim) {
     const nextSeat = (room.pendingClaim.discarderSeatIndex + 1) % room.players.length;
     const player = room.players.find((p) => p.playerId === playerId);
     const otherUnresolved = [...room.pendingClaim.eligible.keys()].some(
@@ -569,9 +582,6 @@ export function drawTile(
   const player = room.players.find((p) => p.playerId === playerId);
   if (!player || player.seatIndex !== room.turnSeatIndex) {
     return { ok: false, error: 'Not your turn.' };
-  }
-  if (room.turnPhase === 'draw' && room.bufferEndsAt !== null && Date.now() < room.bufferEndsAt) {
-    return { ok: false, error: 'Please wait for the draw buffer to finish.' };
   }
   if (room.wall.length === 0) {
     room.phase = 'round_over';
@@ -658,8 +668,7 @@ export function declareSelfDrawWin(
 export function discardTile(
   room: EngineRoom,
   playerId: string,
-  tileId: string,
-  now = Date.now()
+  tileId: string
 ): { ok: boolean; error?: string; discarded?: Tile } {
   if (room.phase !== 'playing' || room.turnPhase !== 'discard') {
     return { ok: false, error: 'Not in discard phase.' };
@@ -679,7 +688,6 @@ export function discardTile(
   player.lastDrawnTileId = null;
   room.canSelfDrawNow = false;
   room.lastDrawWasReplacement = false;
-  room.bufferPausedBy = [];
 
   room.discards.push({
     tile: discarded,
@@ -687,11 +695,9 @@ export function discardTile(
     playerName: player.name,
   });
 
-  const bufferMs = room.rules.discardBufferSeconds * 1000;
   const eligible = getEligibleClaims(room, player.seatIndex, discarded);
   if (eligible.size > 0) {
     room.turnPhase = 'claim';
-    room.bufferEndsAt = bufferMs > 0 ? now + bufferMs : null;
     room.pendingClaim = {
       discardTile: discarded,
       discarderSeatIndex: player.seatIndex,
@@ -703,81 +709,16 @@ export function discardTile(
   } else if (room.wall.length === 0) {
     room.phase = 'round_over';
     room.roundResult = { type: 'draw' };
-    room.bufferEndsAt = null;
     room.pendingClaim = null;
     room.lastEvent = 'Wall exhausted — Draw round (Lau Guk)';
   } else {
     room.turnSeatIndex = (player.seatIndex + 1) % room.players.length;
     room.turnPhase = 'draw';
-    room.bufferEndsAt = bufferMs > 0 ? now + bufferMs : null;
     room.pendingClaim = null;
     room.lastEvent = `${player.name} discarded ${discarded.label}`;
   }
 
   return { ok: true, discarded };
-}
-
-export function callWait(
-  room: EngineRoom,
-  playerId: string
-): { ok: boolean; error?: string; playerName?: string } {
-  if (room.phase !== 'playing' || room.turnPhase !== 'claim' || !room.pendingClaim) {
-    return { ok: false, error: 'No active claim window.' };
-  }
-  const elig = room.pendingClaim.eligible.get(playerId);
-  if (!elig) {
-    return { ok: false, error: 'You do not have an action to wait on.' };
-  }
-  if (room.pendingClaim.responses.has(playerId)) {
-    return { ok: false, error: 'You already responded.' };
-  }
-
-  if (!room.bufferPausedBy.includes(playerId)) {
-    room.bufferPausedBy.push(playerId);
-  }
-  room.bufferEndsAt = null; // Stop the countdown timer for everyone
-
-  const player = room.players.find((p) => p.playerId === playerId);
-  if (player) {
-    room.lastEvent = `⏸ ${player.name} called Wait — deciding...`;
-  }
-  return { ok: true, playerName: player?.name };
-}
-
-export function expireDiscardBuffer(room: EngineRoom): { ok: boolean; changed: boolean } {
-  if (room.phase !== 'playing') return { ok: false, changed: false };
-  if (room.bufferPausedBy.length > 0) return { ok: false, changed: false };
-
-  const hadBuffer = room.bufferEndsAt !== null;
-  room.bufferEndsAt = null;
-
-  // When buffer expires during a claim window:
-  // 1) NEVER auto-pass anyone who can Win (Wins block everyone until they click Win or Pass).
-  // 2) Keep the NEXT player's claim options open so they can still Chow/Pong/Kong/Win on their
-  //    own turn—or click Draw Tile to pass & draw (once no other player has an unresolved Win).
-  // 3) Auto-pass all other non-next players who only had Pong/Kong.
-  if (room.turnPhase === 'claim' && room.pendingClaim) {
-    const nextSeat = (room.pendingClaim.discarderSeatIndex + 1) % room.players.length;
-    const nextPlayer = room.players.find((p) => p.seatIndex === nextSeat);
-
-    const toAutoPass = [...room.pendingClaim.eligible.entries()]
-      .filter(
-        ([pid, elig]) =>
-          !elig.canWin &&
-          pid !== nextPlayer?.playerId &&
-          !room.pendingClaim!.responses.has(pid)
-      )
-      .map(([pid]) => pid);
-
-    for (const pid of toAutoPass) {
-      if (room.turnPhase !== 'claim' || !room.pendingClaim) break;
-      submitClaim(room, pid, 'pass');
-    }
-
-    return { ok: true, changed: true };
-  }
-
-  return { ok: true, changed: hadBuffer };
 }
 
 const CLAIM_PRIORITY: Record<ClaimActionType, number> = {
@@ -878,12 +819,9 @@ export function submitClaim(
   }
 
   if (!bestId || !bestChoice) {
-    // Everyone passed → advance turn (keep any remaining bufferEndsAt so passing early doesn't leak!)
     room.pendingClaim = null;
-    room.bufferPausedBy = [];
     if (room.wall.length === 0) {
       room.phase = 'round_over';
-      room.bufferEndsAt = null;
       room.roundResult = { type: 'draw' };
       room.lastEvent = 'Wall exhausted — Draw round (Lau Guk)';
     } else {
@@ -892,10 +830,6 @@ export function submitClaim(
     }
     return { ok: true, resolved: true };
   }
-
-  // A claim won (Win / Kong / Pong / Chow) -> clear buffer immediately
-  room.bufferEndsAt = null;
-  room.bufferPausedBy = [];
 
   const claimer = room.players.find((p) => p.playerId === bestId)!;
   const claimedEntry = room.discards.pop()!;
@@ -998,21 +932,15 @@ export function buildViewForPlayer(room: EngineRoom, playerId: string): RoomStat
         canKong: elig.canKong,
         chowOptions: elig.chowOptions,
         hasResponded: room.pendingClaim.responses.has(playerId),
-        hasWaited: room.bufferPausedBy.includes(playerId),
       };
     }
   }
 
   const selfDrawWinPreview = me ? getSelfDrawWinPreview(room, me) : null;
   const selfKongOptions = me ? getSelfKongOptions(room, me) : [];
-  const bufferRemainingMs =
-    room.bufferEndsAt !== null ? Math.max(0, room.bufferEndsAt - Date.now()) : 0;
-  const bufferPausedByNames = room.bufferPausedBy
-    .map((pid) => room.players.find((p) => p.playerId === pid)?.name)
-    .filter((n): n is string => Boolean(n));
 
   let canDrawNow = false;
-  if (room.phase === 'playing' && me && bufferRemainingMs === 0 && room.bufferPausedBy.length === 0) {
+  if (room.phase === 'playing' && me) {
     if (room.turnPhase === 'draw' && room.turnSeatIndex === me.seatIndex) {
       canDrawNow = true;
     } else if (room.turnPhase === 'claim' && room.pendingClaim) {
@@ -1055,12 +983,11 @@ export function buildViewForPlayer(room: EngineRoom, playerId: string): RoomStat
     myPlayerId: playerId,
     myHand: me ? me.hand : [],
     myLastDrawnTileId: me ? me.lastDrawnTileId : null,
+    myNoPongKong: me ? me.noPongKong : false,
     canDrawNow,
     turnSeatIndex: room.turnSeatIndex,
     turnPhase: room.turnPhase,
     lastDrawnFlower: room.lastDrawnFlower,
-    bufferRemainingMs,
-    bufferPausedBy: bufferPausedByNames,
     wallRemaining: room.wall.length,
     discards: room.discards,
     myClaimOptions,
