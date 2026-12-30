@@ -455,6 +455,13 @@ button:disabled {
   box-shadow: 0 2px 0 #15803d, 0 0 10px rgba(34, 197, 94, 0.75);
 }
 
+.mj-tile-selected {
+  outline: 3px solid #38bdf8;
+  outline-offset: 1px;
+  transform: translateY(-9px);
+  box-shadow: 0 10px 0 #0369a1, 0 0 16px rgba(56, 189, 248, 0.8);
+}
+
 .seat-stats {
   display: flex;
   flex-wrap: wrap;
@@ -638,6 +645,17 @@ button:disabled {
   font-size: 0.9rem;
   padding: 0.45rem 0.85rem;
   border-radius: 8px;
+}
+
+.btn-sort {
+  padding: 0.45rem 0.8rem;
+  font-size: 0.85rem;
+}
+
+.reorder-hint {
+  font-size: 0.8rem;
+  color: #93c5fd;
+  margin-bottom: 0.5rem;
 }
 
 .btn-bou-fa {
