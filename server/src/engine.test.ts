@@ -807,4 +807,47 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
     expect(room.turnSeatIndex).toBe(2);
     expect(buildViewForPlayer(room, 'p0').bufferPausedBy).toEqual([]);
   });
+
+  it('keeps Pong/Chow open for the next player after buffer expires until they claim or click Draw Tile', () => {
+    const setupRoom = () => {
+      const room = makeRoom(3);
+      room.phase = 'playing';
+      room.turnSeatIndex = 0;
+      room.turnPhase = 'discard';
+      room.wall = [makeTile('winds', 'W', 0), makeTile('winds', 'N', 0)];
+
+      const fiveBamboo = makeTile('bamboo', '5', 0);
+      room.players[0].hand = [fiveBamboo, makeTile('dots', '1', 0)];
+      // Seat 1 (NEXT player) can BOTH Pong and Chow 5 Bamboo
+      room.players[1].hand = [
+        makeTile('bamboo', '4', 0),
+        makeTile('bamboo', '5', 1),
+        makeTile('bamboo', '5', 2),
+        makeTile('bamboo', '6', 0),
+      ];
+      room.players[2].hand = [makeTile('characters', '9', 0)];
+
+      discardTile(room, 'p0', fiveBamboo.id, Date.now());
+      expireDiscardBuffer(room);
+      return room;
+    };
+
+    // Case 1: After timer expires, Seat 1 STILL has Pong & Chow available and can Pong!
+    const room1 = setupRoom();
+    const view1 = buildViewForPlayer(room1, 'p1');
+    expect(view1.myClaimOptions?.canPong).toBe(true);
+    expect(view1.myClaimOptions?.chowOptions).toHaveLength(1);
+    const pongRes = submitClaim(room1, 'p1', 'pong');
+    expect(pongRes.ok).toBe(true);
+    expect(room1.turnPhase).toBe('discard');
+    expect(room1.players[1].melds[0].type).toBe('pong');
+
+    // Case 2: Or Seat 1 can simply click Draw Tile directly (implicit pass + draw in 1 click)
+    const room2 = setupRoom();
+    const drawRes = drawTile(room2, 'p1');
+    expect(drawRes.ok).toBe(true);
+    expect(room2.turnPhase).toBe('discard');
+    expect(room2.turnSeatIndex).toBe(1);
+    expect(room2.pendingClaim).toBeNull();
+  });
 });

@@ -563,6 +563,27 @@ export function drawTile(
   room: EngineRoom,
   playerId: string
 ): { ok: boolean; error?: string; drawn?: Tile; flowersDrawn?: Tile[] } {
+  // Allow the next player in turn order to click Draw Tile directly after the buffer expires
+  // even if their own Chow/Pong/Kong/Win claim bar is still open (acts as an implicit Pass + Draw).
+  if (
+    room.phase === 'playing' &&
+    room.turnPhase === 'claim' &&
+    room.pendingClaim &&
+    room.bufferEndsAt === null &&
+    room.bufferPausedBy.length === 0
+  ) {
+    const nextSeat = (room.pendingClaim.discarderSeatIndex + 1) % room.players.length;
+    const player = room.players.find((p) => p.playerId === playerId);
+    const otherUnresolved = [...room.pendingClaim.eligible.keys()].some(
+      (pid) => pid !== playerId && !room.pendingClaim!.responses.has(pid)
+    );
+    if (player && player.seatIndex === nextSeat && !otherUnresolved) {
+      room.pendingClaim = null;
+      room.turnSeatIndex = nextSeat;
+      room.turnPhase = 'draw';
+    }
+  }
+
   if (
     room.phase !== 'playing' ||
     (room.turnPhase !== 'draw' && room.turnPhase !== 'replacement_draw')
@@ -754,15 +775,24 @@ export function expireDiscardBuffer(room: EngineRoom): { ok: boolean; changed: b
   const hadBuffer = room.bufferEndsAt !== null;
   room.bufferEndsAt = null;
 
-  // If still in a claim window when buffer expires, auto-pass all un-responded eligible players
+  // When buffer expires during a claim window:
+  // 1) Auto-pass all NON-next players who haven't responded yet.
+  // 2) Keep the NEXT player's claim options open (if they haven't responded) so they can
+  //    still Chow/Pong/Kong/Win on their own turn—or simply click Draw Tile to pass & draw.
   if (room.turnPhase === 'claim' && room.pendingClaim) {
-    const pendingIds = [...room.pendingClaim.eligible.keys()].filter(
-      (pid) => !room.pendingClaim!.responses.has(pid)
+    const nextSeat = (room.pendingClaim.discarderSeatIndex + 1) % room.players.length;
+    const nextPlayer = room.players.find((p) => p.seatIndex === nextSeat);
+
+    const nonNextPendingIds = [...room.pendingClaim.eligible.keys()].filter(
+      (pid) => pid !== nextPlayer?.playerId && !room.pendingClaim!.responses.has(pid)
     );
-    for (const pid of pendingIds) {
+    for (const pid of nonNextPendingIds) {
       if (room.turnPhase !== 'claim' || !room.pendingClaim) break;
       submitClaim(room, pid, 'pass');
     }
+
+    // If a non-next player had already submitted a claim (e.g. Pong) that beats nothing,
+    // wait: if nextPlayer also has a pending claim, keep it open for nextPlayer to decide!
     return { ok: true, changed: true };
   }
 

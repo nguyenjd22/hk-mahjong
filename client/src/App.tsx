@@ -773,7 +773,7 @@ export function App() {
                   Chow ({opt.label})
                 </button>
               ))}
-              {!claim.hasWaited && (
+              {!claim.hasWaited && bufferCountdownMs > 0 && (
                 <button
                   className="btn-claim btn-wait"
                   onClick={() => socket?.emit('call_wait')}
@@ -829,9 +829,9 @@ export function App() {
                 <button
                   className="btn-primary"
                   disabled={
-                    roomState.turnPhase === 'claim' ||
                     bufferCountdownMs > 0 ||
-                    roomState.bufferPausedBy.length > 0
+                    roomState.bufferPausedBy.length > 0 ||
+                    (roomState.turnPhase === 'claim' && !claim)
                   }
                   onClick={() => socket?.emit('draw_tile')}
                 >
