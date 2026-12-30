@@ -2,11 +2,13 @@ import { describe, it, expect } from 'vitest';
 import type { Suit, Tile } from '@hk-mahjong/shared';
 import {
   buildViewForPlayer,
+  callWait,
   createDefaultRules,
   declareSelfDrawWin,
   declareSelfKong,
   discardTile,
   drawTile,
+  expireDiscardBuffer,
   getChowOptions,
   setAutoPass,
   sortHand,
@@ -58,6 +60,8 @@ function makeRoom(playerCount = 4): EngineRoom {
     lastDrawnFlower: null,
     canSelfDrawNow: false,
     lastDrawWasReplacement: false,
+    bufferEndsAt: null,
+    bufferPausedBy: [],
     pendingClaim: null,
     roundResult: null,
     lastEvent: null,
@@ -331,6 +335,7 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
     expect(room.rules).toEqual({
       minFaan: 0,
       maxFaan: 10,
+      discardBufferSeconds: 3,
       allowSevenPairs: false,
       allowThirteenOrphans: true,
     });
@@ -751,5 +756,55 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
     discardTile(room2, 'p0', winTile.id);
     expect(room2.turnPhase).toBe('claim');
     expect(buildViewForPlayer(room2, 'p1').myClaimOptions?.canWin).toBe(true);
+  });
+
+  it('enforces configurable draw buffer, auto-passes on expiry, and lets eligible players pause with Wait', () => {
+    const room = makeRoom(3);
+    expect(updateRules(room, 'p0', { discardBufferSeconds: 3 }).ok).toBe(true);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'discard';
+    room.wall = [makeTile('winds', 'W', 0), makeTile('winds', 'N', 0)];
+
+    // 1) Discard with NO claims still starts a 3s buffer blocking early Draw
+    const noClaimTile = makeTile('winds', 'E', 0);
+    room.players[0].hand = [noClaimTile, makeTile('dots', '1', 0)];
+    room.players[1].hand = [makeTile('bamboo', '2', 0)];
+    room.players[2].hand = [makeTile('characters', '9', 0)];
+
+    discardTile(room, 'p0', noClaimTile.id, Date.now());
+    expect(room.turnPhase).toBe('draw');
+    expect(room.bufferEndsAt).not.toBeNull();
+    expect(drawTile(room, 'p1').ok).toBe(false); // Blocked during buffer!
+
+    // Once buffer expires, Draw succeeds
+    expireDiscardBuffer(room);
+    expect(room.bufferEndsAt).toBeNull();
+    expect(drawTile(room, 'p1').ok).toBe(true);
+
+    // 2) Discard WITH claim: non-eligible player cannot Wait; eligible player CAN Wait and pauses timer
+    const fiveDots = makeTile('dots', '5', 0);
+    room.players[1].hand = [fiveDots, makeTile('bamboo', '2', 0)];
+    room.players[2].hand = [makeTile('dots', '5', 1), makeTile('dots', '5', 2)]; // Can Pong!
+    room.players[0].hand = [makeTile('characters', '1', 0)]; // No claim
+
+    discardTile(room, 'p1', fiveDots.id, Date.now());
+    expect(room.turnPhase).toBe('claim');
+    expect(callWait(room, 'p0').ok).toBe(false); // Non-eligible player cannot call Wait!
+
+    const waitRes = callWait(room, 'p2');
+    expect(waitRes.ok).toBe(true);
+    expect(room.bufferEndsAt).toBeNull();
+    expect(buildViewForPlayer(room, 'p0').bufferPausedBy).toEqual(['Player 2']);
+
+    // Calling expireDiscardBuffer while paused does NOT auto-pass Player 2
+    expect(expireDiscardBuffer(room).changed).toBe(false);
+    expect(room.turnPhase).toBe('claim');
+
+    // Player 2 decides to Pong -> clears pause and resolves
+    submitClaim(room, 'p2', 'pong');
+    expect(room.turnPhase).toBe('discard');
+    expect(room.turnSeatIndex).toBe(2);
+    expect(buildViewForPlayer(room, 'p0').bufferPausedBy).toEqual([]);
   });
 });

@@ -8,11 +8,13 @@ import { Server } from 'socket.io';
 import type { ClaimActionType, HouseRules } from '@hk-mahjong/shared';
 import {
   buildViewForPlayer,
+  callWait,
   createDefaultRules,
   declareSelfDrawWin,
   declareSelfKong,
   discardTile,
   drawTile,
+  expireDiscardBuffer,
   setAutoPass,
   startGame,
   STARTING_MONEY,
@@ -22,6 +24,33 @@ import {
 } from './engine.js';
 
 const rooms = new Map<string, EngineRoom>();
+const roomTimers = new Map<string, NodeJS.Timeout>();
+
+function clearRoomTimer(roomCode: string) {
+  const existing = roomTimers.get(roomCode);
+  if (existing) {
+    clearTimeout(existing);
+    roomTimers.delete(roomCode);
+  }
+}
+
+function syncRoomBufferTimer(io: Server, room: EngineRoom) {
+  clearRoomTimer(room.roomCode);
+  if (room.phase !== 'playing' || room.bufferEndsAt === null || room.bufferPausedBy.length > 0) {
+    return;
+  }
+  const delay = Math.max(0, room.bufferEndsAt - Date.now());
+  const timer = setTimeout(() => {
+    roomTimers.delete(room.roomCode);
+    const current = rooms.get(room.roomCode);
+    if (!current) return;
+    const res = expireDiscardBuffer(current);
+    if (res.changed) {
+      broadcastRoomState(io, current);
+    }
+  }, delay);
+  roomTimers.set(room.roomCode, timer);
+}
 
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -113,6 +142,8 @@ io.on('connection', (socket) => {
         lastDrawnFlower: null,
         canSelfDrawNow: false,
         lastDrawWasReplacement: false,
+        bufferEndsAt: null,
+        bufferPausedBy: [],
         pendingClaim: null,
         roundResult: null,
         lastEvent: null,
@@ -211,6 +242,7 @@ io.on('connection', (socket) => {
     const res = startGame(room);
     if (!res.ok) return;
 
+    clearRoomTimer(room.roomCode);
     console.log(`[start_game] room=${room.roomCode} players=${room.players.length}`);
     broadcastRoomState(io, room);
   });
@@ -283,6 +315,20 @@ io.on('connection', (socket) => {
     console.log(
       `[discard_tile] room=${room.roomCode} player=${player?.name} tile=${res.discarded?.label} nextPhase=${room.turnPhase}`
     );
+    syncRoomBufferTimer(io, room);
+    broadcastRoomState(io, room);
+  });
+
+  socket.on('call_wait', () => {
+    if (!currentRoomCode || !currentPlayerId) return;
+    const room = rooms.get(currentRoomCode);
+    if (!room) return;
+
+    const res = callWait(room, currentPlayerId);
+    if (!res.ok) return;
+
+    clearRoomTimer(room.roomCode);
+    console.log(`[call_wait] room=${room.roomCode} player=${res.playerName}`);
     broadcastRoomState(io, room);
   });
 
@@ -300,6 +346,7 @@ io.on('connection', (socket) => {
       console.log(
         `[submit_claim] room=${room.roomCode} player=${player?.name} action=${action} resolved=${res.resolved}`
       );
+      syncRoomBufferTimer(io, room);
       broadcastRoomState(io, room);
     }
   );
@@ -321,6 +368,7 @@ io.on('connection', (socket) => {
         p.seatIndex = idx;
       });
       if (room.players.length === 0) {
+        clearRoomTimer(code);
         rooms.delete(code);
         console.log(`[leave_room] deleted empty room=${code}`);
         return;
@@ -335,6 +383,7 @@ io.on('connection', (socket) => {
         player.socketId = null;
       }
       if (room.players.every((p) => !p.connected)) {
+        clearRoomTimer(code);
         rooms.delete(code);
         console.log(`[leave_room] deleted abandoned room=${code}`);
         return;
