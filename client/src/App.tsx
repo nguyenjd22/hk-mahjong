@@ -582,7 +582,7 @@ export function App() {
     <div className="table-page">
       {!dismissedRotateTip && (
         <div className="rotate-tip">
-          <span>📱 Tip: Rotate your phone sideways for a full-width Mahjong table</span>
+          <span>📱 Tip: Rotate phone sideways for landscape view</span>
           <button
             type="button"
             className="rotate-tip-close"
