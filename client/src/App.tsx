@@ -60,6 +60,7 @@ export function App() {
   const [roomState, setRoomState] = useState<RoomStateView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [dismissedRotateTip, setDismissedRotateTip] = useState(false);
   /** Custom visual order of tile IDs in your hand; null means canonical Auto-Sort order */
   const [customHandOrder, setCustomHandOrder] = useState<string[] | null>(null);
   /** Tile selected for tap-to-move reordering (only allowed when it is NOT your turn) */
@@ -576,6 +577,19 @@ export function App() {
 
   return (
     <div className="table-page">
+      {!dismissedRotateTip && (
+        <div className="rotate-tip">
+          <span>📱 Tip: Rotate your phone sideways for a full-width Mahjong table</span>
+          <button
+            type="button"
+            className="rotate-tip-close"
+            onClick={() => setDismissedRotateTip(true)}
+            aria-label="Dismiss tip"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {!connected && (
         <div className="reconnect-banner">
           ⚠️ Connection lost — reconnecting automatically...

@@ -1,0 +1,8 @@
+{
+  "name": "HK Mahjong",
+  "short_name": "HK Mahjong",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f3d2e",
+  "theme_color": "#0f3d2e"
+}
