@@ -68,6 +68,8 @@ button {
   padding: 0.65rem 1rem;
   font-size: 0.95rem;
   font-weight: 600;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button:disabled {
@@ -390,13 +392,19 @@ button:disabled {
 }
 
 .mj-tile {
+  position: relative;
   display: inline-flex;
   padding: 0;
   border: none;
   background: transparent;
   border-radius: 7px;
   box-shadow: 0 4px 0 #1e6b4c, 0 5px 8px rgba(0, 0, 0, 0.32);
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .mj-tile:disabled {
@@ -460,6 +468,28 @@ button:disabled {
   outline-offset: 1px;
   transform: translateY(-9px);
   box-shadow: 0 10px 0 #0369a1, 0 0 16px rgba(56, 189, 248, 0.8);
+}
+
+.mj-drop-before::before,
+.mj-drop-after::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 5px;
+  border-radius: 3px;
+  background: #ff4d4d;
+  box-shadow: 0 0 10px rgba(255, 77, 77, 0.95);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.mj-drop-before::before {
+  left: -6px;
+}
+
+.mj-drop-after::after {
+  right: -6px;
 }
 
 .seat-stats {

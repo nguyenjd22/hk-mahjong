@@ -65,6 +65,14 @@ export function App() {
   /** Tile selected for tap-to-move reordering (only allowed when it is NOT your turn) */
   const [selectedMoveTileId, setSelectedMoveTileId] = useState<string | null>(null);
   const [draggedTileId, setDraggedTileId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    tileId: string;
+    side: 'before' | 'after';
+  } | null>(null);
+  const isTouchDevice = useMemo(
+    () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
+    []
+  );
 
   // Track the room this tab is currently in so Socket.io reconnects auto-rejoin seamlessly
   const activeRoomRef = useRef<{ roomCode: string; name: string } | null>(null);
@@ -220,6 +228,7 @@ export function App() {
     if (isMyTurnNow) {
       setSelectedMoveTileId(null);
       setDraggedTileId(null);
+      setDropTarget(null);
     }
   }, [isMyTurnNow]);
 
@@ -247,15 +256,21 @@ export function App() {
     return ordered;
   }, [roomState, customHandOrder]);
 
-  const moveTileToTarget = (fromId: string, toId: string) => {
+  const moveTileToTarget = (
+    fromId: string,
+    toId: string,
+    side: 'before' | 'after' = 'before'
+  ) => {
     if (fromId === toId) return;
     const ids = displayedHand.map((t) => t.id);
     const fromIdx = ids.indexOf(fromId);
-    const toIdx = ids.indexOf(toId);
-    if (fromIdx === -1 || toIdx === -1) return;
+    if (fromIdx === -1) return;
     const next = [...ids];
     const [moved] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved);
+    const targetIdx = next.indexOf(toId);
+    if (targetIdx === -1) return;
+    const insertIdx = side === 'after' ? targetIdx + 1 : targetIdx;
+    next.splice(insertIdx, 0, moved);
     setCustomHandOrder(next);
   };
 
@@ -844,12 +859,35 @@ export function App() {
           </div>
         )}
 
-        <div className="hand-tiles">
+        <div
+          className="hand-tiles"
+          onDragOver={(e) => {
+            if (!isMyTurn && draggedTileId) {
+              e.preventDefault();
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (!isMyTurn && draggedTileId && dropTarget) {
+              moveTileToTarget(draggedTileId, dropTarget.tileId, dropTarget.side);
+            }
+            setDraggedTileId(null);
+            setDropTarget(null);
+            setSelectedMoveTileId(null);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDropTarget(null);
+            }
+          }}
+        >
           {displayedHand.map((tile) => {
             const canDiscard = isMyTurn && roomState.turnPhase === 'discard';
             const canReorder = !isMyTurn;
             const isDrawn = tile.id === roomState.myLastDrawnTileId;
             const isSelected = canReorder && tile.id === selectedMoveTileId;
+            const dropIndicator =
+              canReorder && dropTarget?.tileId === tile.id ? dropTarget.side : null;
 
             const handleTileClick = () => {
               if (canDiscard) {
@@ -862,7 +900,7 @@ export function App() {
                 } else if (selectedMoveTileId === tile.id) {
                   setSelectedMoveTileId(null);
                 } else {
-                  moveTileToTarget(selectedMoveTileId, tile.id);
+                  moveTileToTarget(selectedMoveTileId, tile.id, 'before');
                   setSelectedMoveTileId(null);
                 }
               }
@@ -876,18 +914,33 @@ export function App() {
                 clickable={canDiscard || canReorder}
                 highlighted={isDrawn}
                 selected={isSelected}
-                draggable={canReorder}
+                dropIndicator={dropIndicator}
+                draggable={canReorder && !isTouchDevice}
                 onDragStart={() => setDraggedTileId(tile.id)}
+                onDragEnd={() => {
+                  setDraggedTileId(null);
+                  setDropTarget(null);
+                }}
                 onDragOver={(e) => {
-                  if (canReorder) e.preventDefault();
+                  if (!canReorder || !draggedTileId || draggedTileId === tile.id) return;
+                  e.preventDefault();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const side = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+                  if (dropTarget?.tileId !== tile.id || dropTarget?.side !== side) {
+                    setDropTarget({ tileId: tile.id, side });
+                  }
                 }}
                 onDrop={(e) => {
                   e.preventDefault();
+                  e.stopPropagation();
                   if (canReorder && draggedTileId) {
-                    moveTileToTarget(draggedTileId, tile.id);
-                    setDraggedTileId(null);
-                    setSelectedMoveTileId(null);
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const side = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+                    moveTileToTarget(draggedTileId, tile.id, side);
                   }
+                  setDraggedTileId(null);
+                  setDropTarget(null);
+                  setSelectedMoveTileId(null);
                 }}
                 onClick={handleTileClick}
                 title={

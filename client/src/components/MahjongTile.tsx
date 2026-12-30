@@ -416,8 +416,10 @@ export interface MahjongTileProps {
   highlighted?: boolean;
   selected?: boolean;
   goodFlower?: boolean;
+  dropIndicator?: 'before' | 'after' | null;
   draggable?: boolean;
   onDragStart?: (e: DragEvent) => void;
+  onDragEnd?: (e: DragEvent) => void;
   onDragOver?: (e: DragEvent) => void;
   onDrop?: (e: DragEvent) => void;
   onClick?: () => void;
@@ -431,8 +433,10 @@ export function MahjongTile({
   highlighted = false,
   selected = false,
   goodFlower = false,
+  dropIndicator = null,
   draggable = false,
   onDragStart,
+  onDragEnd,
   onDragOver,
   onDrop,
   onClick,
@@ -450,9 +454,16 @@ export function MahjongTile({
     </svg>
   );
 
+  const dropClass =
+    dropIndicator === 'before'
+      ? 'mj-drop-before'
+      : dropIndicator === 'after'
+      ? 'mj-drop-after'
+      : '';
+
   const className = `mj-tile mj-tile-${size} ${clickable ? 'mj-tile-clickable' : ''} ${
     highlighted ? 'mj-tile-drawn' : ''
-  } ${selected ? 'mj-tile-selected' : ''} ${goodFlower ? 'mj-tile-good-flower' : ''}`;
+  } ${selected ? 'mj-tile-selected' : ''} ${goodFlower ? 'mj-tile-good-flower' : ''} ${dropClass}`;
 
   if (onClick) {
     return (
@@ -462,6 +473,7 @@ export function MahjongTile({
         disabled={!clickable}
         draggable={draggable}
         onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
         onDragOver={onDragOver}
         onDrop={onDrop}
         onClick={onClick}
@@ -477,6 +489,7 @@ export function MahjongTile({
       className={className}
       draggable={draggable}
       onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onDragOver={onDragOver}
       onDrop={onDrop}
       title={title ?? tile.label}
