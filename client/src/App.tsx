@@ -380,6 +380,21 @@ export function App() {
                 </div>
               )}
 
+              <div className="win-section">
+                <h3>
+                  Flowers ({res.winningFlowers?.length ?? 0})
+                </h3>
+                {res.winningFlowers && res.winningFlowers.length > 0 ? (
+                  <div className="seat-extras">
+                    {res.winningFlowers.map((f) => (
+                      <MahjongTile key={f.id} tile={f} size="mini" />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="muted">None (No Flowers +1 Faan)</p>
+                )}
+              </div>
+
               {res.score && (
                 <div className="win-section">
                   <h3>Faan Breakdown</h3>
@@ -515,6 +530,24 @@ export function App() {
           })}
       </section>
 
+      <main className="discard-pond">
+        <h3>Discard Pond ({roomState.discards.length})</h3>
+        {roomState.discards.length === 0 ? (
+          <p className="muted">No discards yet.</p>
+        ) : (
+          <div className="tile-grid">
+            {roomState.discards.map((d, idx) => (
+              <MahjongTile
+                key={`${d.tile.id}-${idx}`}
+                tile={d.tile}
+                size="discard"
+                title={`${d.tile.label} by ${d.playerName}`}
+              />
+            ))}
+          </div>
+        )}
+      </main>
+
       {claim && (
         <section className="claim-bar">
           <div className="claim-info">
@@ -561,24 +594,6 @@ export function App() {
         </section>
       )}
 
-      <main className="discard-pond">
-        <h3>Discard Pond ({roomState.discards.length})</h3>
-        {roomState.discards.length === 0 ? (
-          <p className="muted">No discards yet.</p>
-        ) : (
-          <div className="tile-grid">
-            {roomState.discards.map((d, idx) => (
-              <MahjongTile
-                key={`${d.tile.id}-${idx}`}
-                tile={d.tile}
-                size="discard"
-                title={`${d.tile.label} by ${d.playerName}`}
-              />
-            ))}
-          </div>
-        )}
-      </main>
-
       <footer className={`hand-area ${isMyTurn && roomState.turnPhase !== 'claim' ? 'hand-area-active' : ''}`}>
         <div className="hand-controls">
           <div className="my-seat-header">
@@ -604,6 +619,15 @@ export function App() {
                 Win! Self-Draw ({roomState.selfDrawWinPreview.cappedFaan} Faan)
               </button>
             )}
+            {roomState.selfKongOptions.map((opt) => (
+              <button
+                key={opt.tileKey}
+                className="btn-claim btn-kong"
+                onClick={() => socket?.emit('declare_self_kong', { tileKey: opt.tileKey })}
+              >
+                {opt.kind === 'concealed' ? 'Concealed Kong' : 'Kong'} ({opt.label})
+              </button>
+            ))}
             {isMyTurn && roomState.turnPhase === 'draw' && (
               <button className="btn-primary" onClick={() => socket?.emit('draw_tile')}>
                 Draw Tile

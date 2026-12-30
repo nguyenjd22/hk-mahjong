@@ -10,6 +10,7 @@ import {
   buildViewForPlayer,
   createDefaultRules,
   declareSelfDrawWin,
+  declareSelfKong,
   discardTile,
   drawTile,
   startGame,
@@ -221,6 +222,21 @@ io.on('connection', (socket) => {
     const player = room.players.find((p) => p.playerId === currentPlayerId);
     console.log(
       `[declare_win] room=${room.roomCode} player=${player?.name} faan=${res.score?.cappedFaan}`
+    );
+    broadcastRoomState(io, room);
+  });
+
+  socket.on('declare_self_kong', ({ tileKey }: { tileKey: string }) => {
+    if (!currentRoomCode || !currentPlayerId) return;
+    const room = rooms.get(currentRoomCode);
+    if (!room) return;
+
+    const res = declareSelfKong(room, currentPlayerId, tileKey);
+    if (!res.ok) return;
+
+    const player = room.players.find((p) => p.playerId === currentPlayerId);
+    console.log(
+      `[declare_self_kong] room=${room.roomCode} player=${player?.name} kind=${res.kind} tile=${res.label}`
     );
     broadcastRoomState(io, room);
   });

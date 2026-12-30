@@ -9,6 +9,7 @@ import type {
   RoomStateView,
   RoundResult,
   ScoreResult,
+  SelfKongOption,
   Suit,
   Tile,
   WindValue,
@@ -326,6 +327,115 @@ export function getSelfDrawWinPreview(room: EngineRoom, player: EnginePlayer): S
     isReplacementWin: room.lastDrawWasReplacement,
     rules: room.rules,
   });
+}
+
+export function getSelfKongOptions(room: EngineRoom, player: EnginePlayer): SelfKongOption[] {
+  if (
+    room.phase !== 'playing' ||
+    room.turnPhase !== 'discard' ||
+    room.turnSeatIndex !== player.seatIndex ||
+    room.wall.length === 0
+  ) {
+    return [];
+  }
+
+  const options: SelfKongOption[] = [];
+  const counts = new Map<string, Tile[]>();
+  for (const tile of player.hand) {
+    const key = `${tile.suit}:${tile.value}`;
+    const list = counts.get(key) ?? [];
+    list.push(tile);
+    counts.set(key, list);
+  }
+
+  // 1) Concealed Kong (An Kong): 4 identical tiles in hand
+  for (const [key, list] of counts.entries()) {
+    if (list.length === 4) {
+      options.push({
+        kind: 'concealed',
+        tileKey: key,
+        label: list[0].label,
+        sampleTile: list[0],
+      });
+    }
+  }
+
+  // 2) Promoted Kong (Gaa Gong): 4th copy of an existing exposed Pong
+  for (const meld of player.melds) {
+    if (meld.type !== 'pong' || meld.tiles.length === 0) continue;
+    const key = `${meld.tiles[0].suit}:${meld.tiles[0].value}`;
+    const matchingInHand = counts.get(key);
+    if (matchingInHand && matchingInHand.length >= 1) {
+      options.push({
+        kind: 'promoted',
+        tileKey: key,
+        label: matchingInHand[0].label,
+        sampleTile: matchingInHand[0],
+      });
+    }
+  }
+
+  return options;
+}
+
+export function declareSelfKong(
+  room: EngineRoom,
+  playerId: string,
+  tileKey: string
+): { ok: boolean; error?: string; kind?: 'concealed' | 'promoted'; label?: string } {
+  if (room.phase !== 'playing' || room.turnPhase !== 'discard') {
+    return { ok: false, error: 'Not in discard phase.' };
+  }
+  const player = room.players.find((p) => p.playerId === playerId);
+  if (!player || player.seatIndex !== room.turnSeatIndex) {
+    return { ok: false, error: 'Not your turn.' };
+  }
+
+  const option = getSelfKongOptions(room, player).find((o) => o.tileKey === tileKey);
+  if (!option) {
+    return { ok: false, error: 'Invalid Self-Kong selection.' };
+  }
+
+  if (option.kind === 'concealed') {
+    const taken: Tile[] = [];
+    for (let i = player.hand.length - 1; i >= 0; i--) {
+      if (`${player.hand[i].suit}:${player.hand[i].value}` === tileKey) {
+        taken.push(player.hand.splice(i, 1)[0]);
+      }
+    }
+    player.melds.push({
+      type: 'kong',
+      tiles: sortHand(taken),
+      fromSeatIndex: player.seatIndex,
+    });
+  } else {
+    const idx = player.hand.findIndex((t) => `${t.suit}:${t.value}` === tileKey);
+    const [fourth] = player.hand.splice(idx, 1);
+    const meld = player.melds.find(
+      (m) => m.type === 'pong' && `${m.tiles[0].suit}:${m.tiles[0].value}` === tileKey
+    )!;
+    meld.type = 'kong';
+    meld.tiles = sortHand([...meld.tiles, fourth]);
+  }
+
+  const { drawn } = drawReplacementFromBack(player, room.wall);
+  if (!drawn) {
+    player.lastDrawnTileId = null;
+    room.phase = 'round_over';
+    room.roundResult = { type: 'draw' };
+    room.lastEvent = 'Wall exhausted — Draw round (Lau Guk)';
+    return { ok: true, kind: option.kind, label: option.label };
+  }
+
+  player.lastDrawnTileId = drawn.id;
+  room.turnPhase = 'discard';
+  room.canSelfDrawNow = true;
+  room.lastDrawWasReplacement = true;
+  room.lastEvent = `${player.name} declared ${
+    option.kind === 'concealed' ? 'Concealed Kong' : 'Kong'
+  } on ${option.label}`;
+
+  return { ok: true, kind: option.kind, label: option.label };
 }
 
 export function getEligibleClaims(
@@ -788,6 +898,7 @@ export function buildViewForPlayer(room: EngineRoom, playerId: string): RoomStat
   }
 
   const selfDrawWinPreview = me ? getSelfDrawWinPreview(room, me) : null;
+  const selfKongOptions = me ? getSelfKongOptions(room, me) : [];
 
   return {
     roomCode: room.roomCode,
@@ -824,6 +935,7 @@ export function buildViewForPlayer(room: EngineRoom, playerId: string): RoomStat
     discards: room.discards,
     myClaimOptions,
     selfDrawWinPreview,
+    selfKongOptions,
     roundResult: room.roundResult,
     lastEvent: room.lastEvent,
   };

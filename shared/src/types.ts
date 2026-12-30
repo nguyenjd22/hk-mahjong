@@ -45,6 +45,13 @@ export interface ChowOption {
   label: string;
 }
 
+export interface SelfKongOption {
+  kind: 'concealed' | 'promoted';
+  tileKey: string; // e.g. "dots:5"
+  label: string;   // e.g. "5 Dots"
+  sampleTile: Tile;
+}
+
 export interface ClaimOptionsForPlayer {
   discardTile: Tile;
   fromPlayerName: string;
@@ -117,6 +124,8 @@ export interface RoomStateView {
   myClaimOptions: ClaimOptionsForPlayer | null;
   /** Non-null when it's your discard turn after a draw/deal and your hand is a valid win */
   selfDrawWinPreview: ScoreResult | null;
+  /** Concealed or Promoted Kongs available during your own discard turn */
+  selfKongOptions: SelfKongOption[];
   /** Populated when phase === 'round_over' */
   roundResult: RoundResult | null;
   /** Short status message describing the last notable event */

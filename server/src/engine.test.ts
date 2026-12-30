@@ -4,6 +4,7 @@ import {
   buildViewForPlayer,
   createDefaultRules,
   declareSelfDrawWin,
+  declareSelfKong,
   discardTile,
   drawTile,
   getChowOptions,
@@ -627,5 +628,69 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
     // 2 Dragon pongs (+2) + Self-Draw (+1) + Flower / Kong Replacement Win (+1) = 4 Faan
     expect(preview!.totalFaan).toBe(4);
     expect(preview!.breakdown.some((b) => b.name.includes('Flower / Kong Replacement Win'))).toBe(true);
+  });
+
+  it('supports Concealed Kong, Promoted Kong, and chained Kongs after a Kong replacement draw', () => {
+    const room = makeRoom(3);
+    room.phase = 'playing';
+    room.turnSeatIndex = 0;
+    room.turnPhase = 'discard';
+
+    // Seat 0 discards Red Dragon -> Seat 2 claims Open Kong
+    const red0 = makeTile('dragons', 'R', 0);
+    room.players[0].hand = [red0, makeTile('dots', '1', 0)];
+    room.players[1].hand = [makeTile('dots', '2', 0)];
+
+    // Seat 2 holds 3 Red Dragons (for Open Kong), an exposed Pong of 3 Bamboo,
+    // and 3 copies of 7 Dots (waiting on the 4th 7 Dots for a Concealed Kong!)
+    room.players[2].melds = [
+      {
+        type: 'pong',
+        tiles: [makeTile('bamboo', '3', 0), makeTile('bamboo', '3', 1), makeTile('bamboo', '3', 2)],
+        fromSeatIndex: 1,
+      },
+    ];
+    room.players[2].hand = [
+      makeTile('dragons', 'R', 1),
+      makeTile('dragons', 'R', 2),
+      makeTile('dragons', 'R', 3),
+      makeTile('dots', '7', 0),
+      makeTile('dots', '7', 1),
+      makeTile('dots', '7', 2),
+      makeTile('winds', 'N', 0),
+    ];
+
+    // Back of wall (popped in reverse order):
+    // 1st pop (Open Kong replacement)      -> 7 Dots (completes 4x 7 Dots Concealed Kong!)
+    // 2nd pop (Concealed Kong replacement) -> 3 Bamboo (completes Promoted Kong on exposed 3 Bamboo Pong!)
+    // 3rd pop (Promoted Kong replacement)  -> 9 Characters
+    const rep3 = makeTile('characters', '9', 0);
+    const rep2 = makeTile('bamboo', '3', 3);
+    const rep1 = makeTile('dots', '7', 3);
+    room.wall = [makeTile('winds', 'S', 0), rep3, rep2, rep1];
+
+    // Step 1: Open Kong on Red Dragon -> draws 7 Dots -> immediately offers Concealed Kong on 7 Dots
+    discardTile(room, 'p0', red0.id);
+    submitClaim(room, 'p2', 'kong');
+    let view = buildViewForPlayer(room, 'p2');
+    expect(view.selfKongOptions).toHaveLength(1);
+    expect(view.selfKongOptions[0]).toMatchObject({ kind: 'concealed', tileKey: 'dots:7' });
+
+    // Step 2: Declare Concealed Kong on 7 Dots -> draws 3 Bamboo -> immediately offers Promoted Kong on 3 Bamboo
+    const concealedRes = declareSelfKong(room, 'p2', 'dots:7');
+    expect(concealedRes.ok).toBe(true);
+    view = buildViewForPlayer(room, 'p2');
+    expect(room.players[2].melds).toHaveLength(3); // 3 Bamboo Pong + Red Kong + 7 Dots Kong
+    expect(view.selfKongOptions).toHaveLength(1);
+    expect(view.selfKongOptions[0]).toMatchObject({ kind: 'promoted', tileKey: 'bamboo:3' });
+
+    // Step 3: Declare Promoted Kong on 3 Bamboo -> upgrades Pong to 4-tile Kong and draws 9 Characters
+    const promotedRes = declareSelfKong(room, 'p2', 'bamboo:3');
+    expect(promotedRes.ok).toBe(true);
+    const upgradedMeld = room.players[2].melds.find((m) => m.tiles[0].suit === 'bamboo')!;
+    expect(upgradedMeld.type).toBe('kong');
+    expect(upgradedMeld.tiles).toHaveLength(4);
+    expect(buildViewForPlayer(room, 'p2').myLastDrawnTileId).toBe(rep3.id);
+    expect(room.lastDrawWasReplacement).toBe(true);
   });
 });
