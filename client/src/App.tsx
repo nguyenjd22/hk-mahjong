@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import type { ClaimActionType, HouseRules, RoomStateView } from '@hk-mahjong/shared';
 import { MahjongTile } from './components/MahjongTile';
@@ -46,24 +46,72 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // Track the room this tab is currently in so Socket.io reconnects auto-rejoin seamlessly
+  const activeRoomRef = useRef<{ roomCode: string; name: string } | null>(null);
+
   useEffect(() => {
+    const savedRaw = sessionStorage.getItem('hk_mahjong_active_room');
+    const urlRoom = getRoomCodeFromUrl();
+    if (savedRaw) {
+      try {
+        const parsed = JSON.parse(savedRaw) as { roomCode: string; name: string };
+        if (!urlRoom || parsed.roomCode === urlRoom) {
+          activeRoomRef.current = parsed;
+        }
+      } catch {
+        sessionStorage.removeItem('hk_mahjong_active_room');
+      }
+    }
+
     const s = io();
     setSocket(s);
 
-    s.on('connect', () => setConnected(true));
+    s.on('connect', () => {
+      setConnected(true);
+      const active = activeRoomRef.current;
+      if (active) {
+        s.emit(
+          'join_room',
+          { roomCode: active.roomCode, playerId, name: active.name },
+          (res: { ok: boolean; error?: string }) => {
+            if (!res.ok) {
+              activeRoomRef.current = null;
+              sessionStorage.removeItem('hk_mahjong_active_room');
+              setRoomState(null);
+              setError(res.error || 'Previous room is no longer available.');
+            }
+          }
+        );
+      }
+    });
+
     s.on('disconnect', () => setConnected(false));
+
     s.on('room_state', (state: RoomStateView) => {
       setRoomState(state);
       setError(null);
+      const meInRoom = state.players.find((p) => p.playerId === state.myPlayerId);
+      const active = { roomCode: state.roomCode, name: meInRoom?.name ?? '' };
+      activeRoomRef.current = active;
+      sessionStorage.setItem('hk_mahjong_active_room', JSON.stringify(active));
+
       const url = new URL(window.location.href);
       url.searchParams.set('room', state.roomCode);
       window.history.replaceState({}, '', url.toString());
     });
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && !s.connected) {
+        s.connect();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       s.disconnect();
     };
-  }, []);
+  }, [playerId]);
 
   const handleCreateRoom = () => {
     if (!socket) return;
@@ -384,6 +432,11 @@ export function App() {
 
   return (
     <div className="table-page">
+      {!connected && (
+        <div className="reconnect-banner">
+          ⚠️ Connection lost — reconnecting automatically...
+        </div>
+      )}
       <header className="table-header">
         <div className="hud-badges">
           <span className="hud-pill hud-round">
