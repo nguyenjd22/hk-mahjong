@@ -1,4 +1,4 @@
-import type { DragEvent } from 'react';
+import type { DragEvent, TouchEvent } from 'react';
 import type { Tile } from '@hk-mahjong/shared';
 
 const RED = '#c62828';
@@ -418,10 +418,14 @@ export interface MahjongTileProps {
   goodFlower?: boolean;
   dropIndicator?: 'before' | 'after' | null;
   draggable?: boolean;
+  dataTileId?: string;
   onDragStart?: (e: DragEvent) => void;
   onDragEnd?: (e: DragEvent) => void;
   onDragOver?: (e: DragEvent) => void;
   onDrop?: (e: DragEvent) => void;
+  onTouchStart?: (e: TouchEvent) => void;
+  onTouchMove?: (e: TouchEvent) => void;
+  onTouchEnd?: (e: TouchEvent) => void;
   onClick?: () => void;
   title?: string;
 }
@@ -435,10 +439,14 @@ export function MahjongTile({
   goodFlower = false,
   dropIndicator = null,
   draggable = false,
+  dataTileId,
   onDragStart,
   onDragEnd,
   onDragOver,
   onDrop,
+  onTouchStart,
+  onTouchMove,
+  onTouchEnd,
   onClick,
   title,
 }: MahjongTileProps) {
@@ -470,12 +478,16 @@ export function MahjongTile({
       <button
         type="button"
         className={className}
+        data-tile-id={dataTileId}
         disabled={!clickable}
         draggable={draggable}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         onDragOver={onDragOver}
         onDrop={onDrop}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
         onClick={onClick}
         title={title ?? tile.label}
       >
@@ -487,11 +499,15 @@ export function MahjongTile({
   return (
     <div
       className={className}
+      data-tile-id={dataTileId}
       draggable={draggable}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onDragOver={onDragOver}
       onDrop={onDrop}
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      onTouchEnd={onTouchEnd}
       title={title ?? tile.label}
     >
       {content}

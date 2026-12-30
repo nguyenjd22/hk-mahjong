@@ -470,6 +470,16 @@ button:disabled {
   box-shadow: 0 10px 0 #0369a1, 0 0 16px rgba(56, 189, 248, 0.8);
 }
 
+/* Allow smooth finger drag-and-drop without page scroll while rearranging */
+.hand-reorderable .mj-tile {
+  touch-action: none;
+  cursor: grab;
+}
+
+.hand-reorderable .mj-tile:active {
+  cursor: grabbing;
+}
+
 .mj-drop-before::before,
 .mj-drop-after::after {
   content: '';
