@@ -61,20 +61,6 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [dismissedRotateTip, setDismissedRotateTip] = useState(false);
-  /** Custom visual order of tile IDs in your hand; null means canonical Auto-Sort order */
-  const [customHandOrder, setCustomHandOrder] = useState<string[] | null>(null);
-  const [draggedTileId, setDraggedTileId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<{
-    tileId: string;
-    side: 'before' | 'after';
-  } | null>(null);
-  const touchDragRef = useRef<{ tileId: string; moved: boolean; startX: number; startY: number } | null>(
-    null
-  );
-  const isTouchDevice = useMemo(
-    () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
-    []
-  );
 
   // Track the room this tab is currently in so Socket.io reconnects auto-rejoin seamlessly
   const activeRoomRef = useRef<{ roomCode: string; name: string } | null>(null);
@@ -120,12 +106,6 @@ export function App() {
     s.on('room_state', (state: RoomStateView) => {
       setRoomState(state);
       setError(null);
-      if (state.phase !== 'playing') {
-        setCustomHandOrder(null);
-        setDraggedTileId(null);
-        setDropTarget(null);
-        touchDragRef.current = null;
-      }
       const meInRoom = state.players.find((p) => p.playerId === state.myPlayerId);
       const active = { roomCode: state.roomCode, name: meInRoom?.name ?? '' };
       activeRoomRef.current = active;
@@ -222,61 +202,6 @@ export function App() {
   };
 
   const me = roomState?.players.find((p) => p.playerId === roomState.myPlayerId);
-  const isMyTurnNow =
-    roomState?.phase === 'playing' &&
-    me !== undefined &&
-    roomState.turnSeatIndex === me.seatIndex;
-
-  // Clear any in-progress drag state as soon as it becomes your turn
-  useEffect(() => {
-    if (isMyTurnNow) {
-      setDraggedTileId(null);
-      setDropTarget(null);
-      touchDragRef.current = null;
-    }
-  }, [isMyTurnNow]);
-
-  // Display hand in custom order if user rearranged tiles, appending newly drawn tiles at the right
-  const displayedHand = useMemo(() => {
-    if (!roomState) return [];
-    if (!customHandOrder) return roomState.myHand;
-
-    const byId = new Map(roomState.myHand.map((t) => [t.id, t]));
-    const ordered: Tile[] = [];
-    const seen = new Set<string>();
-
-    for (const id of customHandOrder) {
-      const tile = byId.get(id);
-      if (tile) {
-        ordered.push(tile);
-        seen.add(id);
-      }
-    }
-    for (const tile of roomState.myHand) {
-      if (!seen.has(tile.id)) {
-        ordered.push(tile);
-      }
-    }
-    return ordered;
-  }, [roomState, customHandOrder]);
-
-  const moveTileToTarget = (
-    fromId: string,
-    toId: string,
-    side: 'before' | 'after' = 'before'
-  ) => {
-    if (fromId === toId) return;
-    const ids = displayedHand.map((t) => t.id);
-    const fromIdx = ids.indexOf(fromId);
-    if (fromIdx === -1) return;
-    const next = [...ids];
-    const [moved] = next.splice(fromIdx, 1);
-    const targetIdx = next.indexOf(toId);
-    if (targetIdx === -1) return;
-    const insertIdx = side === 'after' ? targetIdx + 1 : targetIdx;
-    next.splice(insertIdx, 0, moved);
-    setCustomHandOrder(next);
-  };
 
   // 1) Home screen: Create or Join a room
   if (!roomState) {
@@ -819,26 +744,8 @@ export function App() {
             >
               {roomState.myNoPongKong ? '🚫 No Pong/Kong: ON' : 'No Pong/Kong: OFF'}
             </button>
-            <button
-              className="btn-secondary btn-sort"
-              onClick={() => {
-                setCustomHandOrder(null);
-                setDraggedTileId(null);
-                setDropTarget(null);
-              }}
-              disabled={customHandOrder === null}
-              title="Sort your hand back into canonical HK Mahjong order"
-            >
-              Auto-Sort
-            </button>
           </div>
         </div>
-
-        {!isMyTurn && roomState.turnPhase !== 'claim' && (
-          <div className="reorder-hint">
-            Not your turn — drag tiles to rearrange your hand.
-          </div>
-        )}
 
         {isMyTurn && roomState.turnPhase === 'replacement_draw' && roomState.lastDrawnFlower && (
           <div className="bou-fa-banner">
@@ -880,124 +787,24 @@ export function App() {
           </div>
         )}
 
-        <div
-          className={`hand-tiles ${!isMyTurn ? 'hand-reorderable' : ''}`}
-          onDragOver={(e) => {
-            if (!isMyTurn && draggedTileId) {
-              e.preventDefault();
-            }
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            if (!isMyTurn && draggedTileId && dropTarget) {
-              moveTileToTarget(draggedTileId, dropTarget.tileId, dropTarget.side);
-            }
-            setDraggedTileId(null);
-            setDropTarget(null);
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-              setDropTarget(null);
-            }
-          }}
-        >
-          {displayedHand.map((tile) => {
+        <div className="hand-tiles">
+          {roomState.myHand.map((tile) => {
             const canDiscard = isMyTurn && roomState.turnPhase === 'discard';
-            const canReorder = !isMyTurn;
             const isDrawn = tile.id === roomState.myLastDrawnTileId;
-            const isBeingDragged = canReorder && tile.id === draggedTileId;
-            const dropIndicator =
-              canReorder && dropTarget?.tileId === tile.id ? dropTarget.side : null;
 
             return (
               <MahjongTile
                 key={tile.id}
                 tile={tile}
                 size="hand"
-                dataTileId={tile.id}
-                clickable={canDiscard || canReorder}
+                clickable={canDiscard}
                 highlighted={isDrawn}
-                selected={isBeingDragged}
-                dropIndicator={dropIndicator}
-                draggable={canReorder && !isTouchDevice}
-                onDragStart={() => setDraggedTileId(tile.id)}
-                onDragEnd={() => {
-                  setDraggedTileId(null);
-                  setDropTarget(null);
-                }}
-                onDragOver={(e) => {
-                  if (!canReorder || !draggedTileId || draggedTileId === tile.id) return;
-                  e.preventDefault();
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const side = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
-                  if (dropTarget?.tileId !== tile.id || dropTarget?.side !== side) {
-                    setDropTarget({ tileId: tile.id, side });
-                  }
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (canReorder && draggedTileId) {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const side = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
-                    moveTileToTarget(draggedTileId, tile.id, side);
-                  }
-                  setDraggedTileId(null);
-                  setDropTarget(null);
-                }}
-                onTouchStart={(e) => {
-                  if (!canReorder || e.touches.length !== 1) return;
-                  const t = e.touches[0];
-                  touchDragRef.current = {
-                    tileId: tile.id,
-                    moved: false,
-                    startX: t.clientX,
-                    startY: t.clientY,
-                  };
-                  setDraggedTileId(tile.id);
-                }}
-                onTouchMove={(e) => {
-                  const td = touchDragRef.current;
-                  if (!canReorder || !td || e.touches.length !== 1) return;
-                  const t = e.touches[0];
-                  if (
-                    !td.moved &&
-                    Math.hypot(t.clientX - td.startX, t.clientY - td.startY) > 6
-                  ) {
-                    td.moved = true;
-                  }
-                  if (!td.moved) return;
-
-                  const el = document.elementFromPoint(t.clientX, t.clientY);
-                  const targetTileEl = el?.closest('[data-tile-id]') as HTMLElement | null;
-                  const targetId = targetTileEl?.dataset.tileId;
-                  if (targetTileEl && targetId && targetId !== td.tileId) {
-                    const rect = targetTileEl.getBoundingClientRect();
-                    const side = t.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
-                    setDropTarget((prev) =>
-                      prev?.tileId === targetId && prev?.side === side
-                        ? prev
-                        : { tileId: targetId, side }
-                    );
-                  }
-                }}
-                onTouchEnd={() => {
-                  const td = touchDragRef.current;
-                  if (canReorder && td && td.moved && dropTarget) {
-                    moveTileToTarget(td.tileId, dropTarget.tileId, dropTarget.side);
-                  }
-                  touchDragRef.current = null;
-                  setDraggedTileId(null);
-                  setDropTarget(null);
-                }}
                 onClick={canDiscard ? () => handleDiscard(tile.id, tile.label) : undefined}
                 title={
                   canDiscard
                     ? isDrawn
                       ? `Newly drawn: ${tile.label} (click to discard)`
                       : `Discard ${tile.label}`
-                    : canReorder
-                    ? `Drag to rearrange ${tile.label}`
                     : tile.label
                 }
               />

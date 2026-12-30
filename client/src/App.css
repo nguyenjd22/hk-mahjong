@@ -463,45 +463,6 @@ button:disabled {
   box-shadow: 0 2px 0 #15803d, 0 0 10px rgba(34, 197, 94, 0.75);
 }
 
-.mj-tile-selected {
-  outline: 3px solid #38bdf8;
-  outline-offset: 1px;
-  transform: translateY(-9px);
-  box-shadow: 0 10px 0 #0369a1, 0 0 16px rgba(56, 189, 248, 0.8);
-}
-
-/* Allow smooth finger drag-and-drop without page scroll while rearranging */
-.hand-reorderable .mj-tile {
-  touch-action: none;
-  cursor: grab;
-}
-
-.hand-reorderable .mj-tile:active {
-  cursor: grabbing;
-}
-
-.mj-drop-before::before,
-.mj-drop-after::after {
-  content: '';
-  position: absolute;
-  top: -4px;
-  bottom: -4px;
-  width: 5px;
-  border-radius: 3px;
-  background: #ff4d4d;
-  box-shadow: 0 0 10px rgba(255, 77, 77, 0.95);
-  pointer-events: none;
-  z-index: 10;
-}
-
-.mj-drop-before::before {
-  left: -6px;
-}
-
-.mj-drop-after::after {
-  right: -6px;
-}
-
 .seat-stats {
   display: flex;
   flex-wrap: wrap;

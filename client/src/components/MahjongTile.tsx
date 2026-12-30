@@ -1,4 +1,3 @@
-import type { DragEvent, TouchEvent } from 'react';
 import type { Tile } from '@hk-mahjong/shared';
 
 const RED = '#c62828';
@@ -414,18 +413,7 @@ export interface MahjongTileProps {
   size?: 'hand' | 'discard' | 'mini';
   clickable?: boolean;
   highlighted?: boolean;
-  selected?: boolean;
   goodFlower?: boolean;
-  dropIndicator?: 'before' | 'after' | null;
-  draggable?: boolean;
-  dataTileId?: string;
-  onDragStart?: (e: DragEvent) => void;
-  onDragEnd?: (e: DragEvent) => void;
-  onDragOver?: (e: DragEvent) => void;
-  onDrop?: (e: DragEvent) => void;
-  onTouchStart?: (e: TouchEvent) => void;
-  onTouchMove?: (e: TouchEvent) => void;
-  onTouchEnd?: (e: TouchEvent) => void;
   onClick?: () => void;
   title?: string;
 }
@@ -435,18 +423,7 @@ export function MahjongTile({
   size = 'hand',
   clickable = false,
   highlighted = false,
-  selected = false,
   goodFlower = false,
-  dropIndicator = null,
-  draggable = false,
-  dataTileId,
-  onDragStart,
-  onDragEnd,
-  onDragOver,
-  onDrop,
-  onTouchStart,
-  onTouchMove,
-  onTouchEnd,
   onClick,
   title,
 }: MahjongTileProps) {
@@ -462,32 +439,16 @@ export function MahjongTile({
     </svg>
   );
 
-  const dropClass =
-    dropIndicator === 'before'
-      ? 'mj-drop-before'
-      : dropIndicator === 'after'
-      ? 'mj-drop-after'
-      : '';
-
   const className = `mj-tile mj-tile-${size} ${clickable ? 'mj-tile-clickable' : ''} ${
     highlighted ? 'mj-tile-drawn' : ''
-  } ${selected ? 'mj-tile-selected' : ''} ${goodFlower ? 'mj-tile-good-flower' : ''} ${dropClass}`;
+  } ${goodFlower ? 'mj-tile-good-flower' : ''}`;
 
   if (onClick) {
     return (
       <button
         type="button"
         className={className}
-        data-tile-id={dataTileId}
         disabled={!clickable}
-        draggable={draggable}
-        onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
-        onDragOver={onDragOver}
-        onDrop={onDrop}
-        onTouchStart={onTouchStart}
-        onTouchMove={onTouchMove}
-        onTouchEnd={onTouchEnd}
         onClick={onClick}
         title={title ?? tile.label}
       >
@@ -497,19 +458,7 @@ export function MahjongTile({
   }
 
   return (
-    <div
-      className={className}
-      data-tile-id={dataTileId}
-      draggable={draggable}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
-      onTouchStart={onTouchStart}
-      onTouchMove={onTouchMove}
-      onTouchEnd={onTouchEnd}
-      title={title ?? tile.label}
-    >
+    <div className={className} title={title ?? tile.label}>
       {content}
     </div>
   );
