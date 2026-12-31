@@ -415,6 +415,94 @@ io.on('connection', (socket) => {
   });
 
   socket.on(
+    'request_hint',
+    (callback?: (res: { ok: boolean; message?: string; tileId?: string }) => void) => {
+      if (!currentRoomCode || !currentPlayerId) {
+        callback?.({ ok: false });
+        return;
+      }
+      const room = rooms.get(currentRoomCode);
+      if (!room || room.phase !== 'playing') {
+        callback?.({ ok: false });
+        return;
+      }
+      const player = room.players.find((p) => p.playerId === currentPlayerId);
+      if (!player) {
+        callback?.({ ok: false });
+        return;
+      }
+
+      // 1) Active claim prompt for this player
+      if (
+        room.turnPhase === 'claim' &&
+        room.pendingClaim &&
+        room.pendingClaim.eligible.has(currentPlayerId) &&
+        !room.pendingClaim.responses.has(currentPlayerId)
+      ) {
+        const choice = chooseBotClaimAction(room, currentPlayerId);
+        let label = 'Pass';
+        if (choice.action === 'win') label = 'Win!';
+        else if (choice.action === 'kong') label = 'Kong!';
+        else if (choice.action === 'pong') label = 'Pong!';
+        else if (choice.action === 'chow' && choice.chowHandTileIds) {
+          const opt = room.pendingClaim.eligible
+            .get(currentPlayerId)
+            ?.chowOptions.find(
+              (o) =>
+                o.handTileIds[0] === choice.chowHandTileIds![0] &&
+                o.handTileIds[1] === choice.chowHandTileIds![1]
+            );
+          label = opt ? `Chow (${opt.label})` : 'Chow';
+        }
+        callback?.({ ok: true, message: `Bot recommends: ${label}` });
+        return;
+      }
+
+      // 2) Active turn for this player
+      if (player.seatIndex === room.turnSeatIndex) {
+        const decision = chooseBotTurnAction(room, currentPlayerId);
+        if (!decision) {
+          callback?.({ ok: true, message: 'No action needed right now.' });
+          return;
+        }
+        if (decision.type === 'draw') {
+          callback?.({
+            ok: true,
+            message:
+              room.turnPhase === 'replacement_draw'
+                ? 'Bot recommends: Draw from Back Wall (Bou Fa)'
+                : 'Bot recommends: Draw Tile',
+          });
+          return;
+        }
+        if (decision.type === 'win') {
+          callback?.({ ok: true, message: 'Bot recommends: Declare Self-Draw Win!' });
+          return;
+        }
+        if (decision.type === 'self_kong') {
+          const opt = player.hand.find((t) => `${t.suit}:${t.value}` === decision.tileKey);
+          callback?.({
+            ok: true,
+            message: `Bot recommends: Declare Kong (${opt?.label ?? decision.tileKey})`,
+          });
+          return;
+        }
+        if (decision.type === 'discard') {
+          const tile = player.hand.find((t) => t.id === decision.tileId);
+          callback?.({
+            ok: true,
+            message: `Bot recommends discarding: ${tile?.label ?? 'tile'}`,
+            tileId: decision.tileId,
+          });
+          return;
+        }
+      }
+
+      callback?.({ ok: true, message: 'Wait for your turn or a claim to get a hint.' });
+    }
+  );
+
+  socket.on(
     'submit_claim',
     ({ action, chowHandTileIds }: { action: ClaimActionType; chowHandTileIds?: [string, string] }) => {
       if (!currentRoomCode || !currentPlayerId) return;

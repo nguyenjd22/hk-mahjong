@@ -75,6 +75,7 @@ export function App() {
   const [activeGames, setActiveGames] = useState<RoomSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [hint, setHint] = useState<{ message: string; tileId?: string } | null>(null);
 
   // Track the room this tab is currently in so Socket.io reconnects auto-rejoin seamlessly
   const activeRoomRef = useRef<{ roomCode: string; name: string } | null>(null);
@@ -125,6 +126,7 @@ export function App() {
     s.on('room_state', (state: RoomStateView) => {
       setRoomState(state);
       setError(null);
+      setHint(null);
       const meInRoom = state.players.find((p) => p.playerId === state.myPlayerId);
       const active = { roomCode: state.roomCode, name: meInRoom?.name ?? '' };
       activeRoomRef.current = active;
@@ -208,6 +210,17 @@ export function App() {
 
   const handleUpdateRules = (patch: Partial<HouseRules>) => {
     socket?.emit('update_rules', patch);
+  };
+
+  const handleRequestHint = () => {
+    socket?.emit(
+      'request_hint',
+      (res: { ok: boolean; message?: string; tileId?: string }) => {
+        if (res.ok && res.message) {
+          setHint({ message: res.message, tileId: res.tileId });
+        }
+      }
+    );
   };
 
   const handleLeaveRoom = () => {
@@ -808,15 +821,25 @@ export function App() {
           </div>
 
           <div className="hand-buttons-row">
-            <button
-              className={roomState.myNoPongKong ? 'btn-strategy-on' : 'btn-secondary btn-sort'}
-              onClick={() =>
-                socket?.emit('set_no_pong_kong', { enabled: !roomState.myNoPongKong })
-              }
-              title="Skip Pong & Kong prompts so you don't leak pairs/triplets (never skips Win; Chow still allowed)"
-            >
-              {roomState.myNoPongKong ? '🚫 No Pong/Kong: ON' : 'No Pong/Kong: OFF'}
-            </button>
+            <div className="hand-left-controls">
+              <button
+                className={roomState.myNoPongKong ? 'btn-strategy-on' : 'btn-secondary btn-sort'}
+                onClick={() =>
+                  socket?.emit('set_no_pong_kong', { enabled: !roomState.myNoPongKong })
+                }
+                title="Skip Pong & Kong prompts so you don't leak pairs/triplets (never skips Win; Chow still allowed)"
+              >
+                {roomState.myNoPongKong ? '🚫 No Pong/Kong: ON' : 'No Pong/Kong: OFF'}
+              </button>
+              <button
+                className="btn-hint"
+                onClick={handleRequestHint}
+                disabled={!(isMyTurn || (claim && !claim.hasResponded))}
+                title="See what the AI bot would recommend right now"
+              >
+                💡 Hint
+              </button>
+            </div>
 
             <div className="hand-actions">
             {roomState.selfDrawWinPreview && (
@@ -854,6 +877,20 @@ export function App() {
             </div>
           </div>
         </div>
+
+        {hint && (
+          <div className="hint-banner">
+            <span>💡 {hint.message}</span>
+            <button
+              type="button"
+              className="hint-close"
+              onClick={() => setHint(null)}
+              aria-label="Dismiss hint"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {isMyTurn && roomState.turnPhase === 'replacement_draw' && roomState.lastDrawnFlower && (
           <div className="bou-fa-banner">
@@ -899,6 +936,7 @@ export function App() {
           {roomState.myHand.map((tile) => {
             const canDiscard = isMyTurn && roomState.turnPhase === 'discard';
             const isDrawn = tile.id === roomState.myLastDrawnTileId;
+            const isHinted = hint?.tileId === tile.id;
 
             return (
               <MahjongTile
@@ -907,6 +945,7 @@ export function App() {
                 size="hand"
                 clickable={canDiscard}
                 highlighted={isDrawn}
+                hinted={isHinted}
                 onClick={canDiscard ? () => handleDiscard(tile.id, tile.label) : undefined}
                 title={
                   canDiscard
