@@ -33,6 +33,7 @@ function makeRoom(playerCount = 4): EngineRoom {
     playerId: `p${i}`,
     socketId: `sock-${i}`,
     name: `Player ${i}`,
+    isBot: false,
     seatIndex: i,
     connected: true,
     money: STARTING_MONEY,

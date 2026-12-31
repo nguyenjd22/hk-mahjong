@@ -30,6 +30,7 @@ export interface EnginePlayer {
   playerId: string;
   socketId: string | null;
   name: string;
+  isBot: boolean;
   seatIndex: number;
   connected: boolean;
   money: number;
@@ -504,6 +505,64 @@ export function setNoPongKong(
   return { ok: true };
 }
 
+const BOT_NAMES = ['Bot Ming', 'Bot Mei', 'Bot Kai', 'Bot Lin'];
+
+export function addBotToRoom(
+  room: EngineRoom,
+  requesterPlayerId: string
+): { ok: boolean; error?: string; bot?: EnginePlayer } {
+  if (room.phase !== 'lobby') {
+    return { ok: false, error: 'Bots can only be added in the lobby.' };
+  }
+  if (room.hostPlayerId !== requesterPlayerId) {
+    return { ok: false, error: 'Only the host can add bots.' };
+  }
+  if (room.players.length >= 4) {
+    return { ok: false, error: 'Room is already full (4/4).' };
+  }
+
+  const usedNames = new Set(room.players.map((p) => p.name));
+  const botName = BOT_NAMES.find((n) => !usedNames.has(n)) ?? `Bot ${room.players.length + 1}`;
+  const bot: EnginePlayer = {
+    playerId: `bot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    socketId: null,
+    name: botName,
+    isBot: true,
+    seatIndex: room.players.length,
+    connected: true,
+    money: STARTING_MONEY,
+    hand: [],
+    flowers: [],
+    melds: [],
+    lastDrawnTileId: null,
+    noPongKong: false,
+  };
+  room.players.push(bot);
+  return { ok: true, bot };
+}
+
+export function removeBotFromRoom(
+  room: EngineRoom,
+  requesterPlayerId: string,
+  botPlayerId: string
+): { ok: boolean; error?: string } {
+  if (room.phase !== 'lobby') {
+    return { ok: false, error: 'Bots can only be removed in the lobby.' };
+  }
+  if (room.hostPlayerId !== requesterPlayerId) {
+    return { ok: false, error: 'Only the host can remove bots.' };
+  }
+  const idx = room.players.findIndex((p) => p.playerId === botPlayerId && p.isBot);
+  if (idx === -1) {
+    return { ok: false, error: 'Bot not found.' };
+  }
+  room.players.splice(idx, 1);
+  room.players.forEach((p, i) => {
+    p.seatIndex = i;
+  });
+  return { ok: true };
+}
+
 /**
  * Attempts to reconnect a returning player either by exact `playerId`
  * OR (if the game is already underway or playerId was wiped by Safari)
@@ -514,7 +573,7 @@ export function findReconnectPlayer(
   playerId: string,
   name: string
 ): { player: EnginePlayer; reclaimedByName: boolean } | null {
-  const byId = room.players.find((p) => p.playerId === playerId);
+  const byId = room.players.find((p) => !p.isBot && p.playerId === playerId);
   if (byId) {
     return { player: byId, reclaimedByName: false };
   }
@@ -523,7 +582,7 @@ export function findReconnectPlayer(
   if (!normalized) return null;
 
   const offlineByName = room.players.find(
-    (p) => !p.connected && p.name.trim().toLowerCase() === normalized
+    (p) => !p.isBot && !p.connected && p.name.trim().toLowerCase() === normalized
   );
   if (!offlineByName) return null;
 
@@ -558,6 +617,7 @@ export function buildRoomSummary(room: EngineRoom): RoomSummary {
     wallRemaining: room.wall.length,
     players: room.players.map((p) => ({
       name: p.name,
+      isBot: p.isBot,
       seatWind: getSeatWind(room, p.seatIndex),
       connected: p.connected,
       money: p.money,
@@ -1040,6 +1100,7 @@ export function buildViewForPlayer(room: EngineRoom, playerId: string): RoomStat
     players: room.players.map((p) => ({
       playerId: p.playerId,
       name: p.name,
+      isBot: p.isBot,
       seatIndex: p.seatIndex,
       seatWind: getSeatWind(room, p.seatIndex),
       connected: p.connected,

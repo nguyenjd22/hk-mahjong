@@ -67,6 +67,7 @@ export interface ClaimOptionsForPlayer {
 export interface PublicPlayer {
   playerId: string;
   name: string;
+  isBot: boolean;
   seatIndex: number;   // Physical seat around the table (0..3)
   seatWind: WindValue; // Rotating wind relative to current dealer (E/S/W/N)
   connected: boolean;
@@ -140,6 +141,7 @@ export interface RoomStateView {
 
 export interface RoomSummaryPlayer {
   name: string;
+  isBot: boolean;
   seatWind: WindValue;
   connected: boolean;
   money: number;

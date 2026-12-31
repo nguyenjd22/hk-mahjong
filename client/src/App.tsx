@@ -281,7 +281,7 @@ export function App() {
               <div className="divider">Active Games ({activeGames.length})</div>
               <div className="active-games-list">
                 {activeGames.map((g) => {
-                  const allOffline = g.players.every((p) => !p.connected);
+                  const allHumansOffline = g.players.every((p) => p.isBot || !p.connected);
                   return (
                     <div key={g.roomCode} className="active-game-card">
                       <div className="active-game-top">
@@ -304,7 +304,7 @@ export function App() {
                           >
                             {g.phase === 'lobby' ? 'Join' : 'Resume'}
                           </button>
-                          {allOffline && (
+                          {allHumansOffline && (
                             <button
                               className="btn-leave btn-sm"
                               onClick={() => {
@@ -322,7 +322,7 @@ export function App() {
 
                       <div className="active-game-players">
                         {g.players.map((p, idx) =>
-                          !p.connected && g.phase !== 'lobby' ? (
+                          !p.isBot && !p.connected && g.phase !== 'lobby' ? (
                             <button
                               key={`${p.name}-${idx}`}
                               type="button"
@@ -334,7 +334,8 @@ export function App() {
                             </button>
                           ) : (
                             <span key={`${p.name}-${idx}`} className="player-chip">
-                              {p.name} (${p.money}) {p.connected ? '🟢' : '🔴'}
+                              {p.isBot ? '🤖 ' : ''}
+                              {p.name} (${p.money}) {p.isBot ? '🤖' : p.connected ? '🟢' : '🔴'}
                             </span>
                           )
                         )}
@@ -375,16 +376,38 @@ export function App() {
             </button>
           </div>
 
-          <h2>Players ({roomState.players.length}/4)</h2>
+          <div className="lobby-players-header">
+            <h2>Players ({roomState.players.length}/4)</h2>
+            {isHost && roomState.players.length < 4 && (
+              <button
+                className="btn-secondary btn-sm"
+                onClick={() => socket?.emit('add_bot')}
+              >
+                + Add Bot
+              </button>
+            )}
+          </div>
           <ul className="player-list">
             {roomState.players.map((p) => (
               <li key={p.playerId}>
                 <span>
-                  <strong>{WIND_LABELS[p.seatWind]}</strong> — {p.name}
+                  <strong>{WIND_LABELS[p.seatWind]}</strong> — {p.isBot ? '🤖 ' : ''}
+                  {p.name}
                   {p.playerId === roomState.myPlayerId ? ' (You)' : ''}
                 </span>
-                <span className={p.connected ? 'status-ok' : 'status-bad'}>
-                  {p.connected ? 'Online' : 'Offline'}
+                <span className="player-row-right">
+                  <span className={p.connected ? 'status-ok' : 'status-bad'}>
+                    {p.isBot ? 'Bot' : p.connected ? 'Online' : 'Offline'}
+                  </span>
+                  {isHost && p.isBot && (
+                    <button
+                      className="btn-leave btn-xs"
+                      onClick={() => socket?.emit('remove_bot', { botPlayerId: p.playerId })}
+                      title={`Remove ${p.name}`}
+                    >
+                      ✕
+                    </button>
+                  )}
                 </span>
               </li>
             ))}
@@ -659,7 +682,10 @@ export function App() {
                     <span className="dealer-badge">DEALER</span>
                   )}
                 </div>
-                <div className="seat-name">{p.name}</div>
+                <div className="seat-name">
+                  {p.isBot ? '🤖 ' : ''}
+                  {p.name}
+                </div>
                 <div className="seat-stats">
                   <span className="money-badge">${p.money}</span>
                   <span className="faan-badge">{p.visibleFaan} Faan</span>

@@ -178,6 +178,28 @@ button:disabled {
   font-size: 0.78rem;
 }
 
+.btn-xs {
+  padding: 0.12rem 0.4rem;
+  font-size: 0.74rem;
+}
+
+.lobby-players-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.lobby-players-header h2 {
+  margin-bottom: 0;
+}
+
+.player-row-right {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
 .active-game-players {
   display: flex;
   flex-wrap: wrap;

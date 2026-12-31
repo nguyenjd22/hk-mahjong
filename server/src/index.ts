@@ -7,6 +7,7 @@ import cors from 'cors';
 import { Server } from 'socket.io';
 import type { ClaimActionType, HouseRules } from '@hk-mahjong/shared';
 import {
+  addBotToRoom,
   buildRoomSummary,
   buildViewForPlayer,
   createDefaultRules,
@@ -15,6 +16,7 @@ import {
   discardTile,
   drawTile,
   findReconnectPlayer,
+  removeBotFromRoom,
   setNoPongKong,
   startGame,
   STARTING_MONEY,
@@ -22,12 +24,89 @@ import {
   updateRules,
   type EngineRoom,
 } from './engine.js';
+import { chooseBotClaimAction, chooseBotTurnAction } from './bot.js';
 
 const rooms = new Map<string, EngineRoom>();
+const botTimers = new Map<string, NodeJS.Timeout>();
+
+function clearBotTimer(roomCode: string) {
+  const existing = botTimers.get(roomCode);
+  if (existing) {
+    clearTimeout(existing);
+    botTimers.delete(roomCode);
+  }
+}
 
 function broadcastRoomsList(io: Server) {
   const summaries = [...rooms.values()].map(buildRoomSummary);
   io.emit('rooms_list', summaries);
+}
+
+function scheduleBotActionIfNeeded(io: Server, room: EngineRoom) {
+  clearBotTimer(room.roomCode);
+  if (room.phase !== 'playing') return;
+
+  // 1) Check if any bot has an un-responded claim
+  if (room.turnPhase === 'claim' && room.pendingClaim) {
+    const botId = [...room.pendingClaim.eligible.keys()].find((pid) => {
+      if (room.pendingClaim!.responses.has(pid)) return false;
+      const p = room.players.find((pl) => pl.playerId === pid);
+      return Boolean(p?.isBot);
+    });
+
+    if (botId) {
+      const timer = setTimeout(() => {
+        botTimers.delete(room.roomCode);
+        const current = rooms.get(room.roomCode);
+        if (!current || current.phase !== 'playing') return;
+        const choice = chooseBotClaimAction(current, botId);
+        const res = submitClaim(current, botId, choice.action, choice.chowHandTileIds);
+        if (res.ok) {
+          const bot = current.players.find((p) => p.playerId === botId);
+          console.log(
+            `[bot_claim] room=${current.roomCode} bot=${bot?.name} action=${choice.action}`
+          );
+          broadcastRoomState(io, current);
+          if (rooms.get(room.roomCode)?.phase === 'round_over') broadcastRoomsList(io);
+        }
+      }, 450);
+      botTimers.set(room.roomCode, timer);
+    }
+    return;
+  }
+
+  // 2) Check if the active turn player is a bot
+  const activePlayer = room.players.find((p) => p.seatIndex === room.turnSeatIndex);
+  if (!activePlayer || !activePlayer.isBot) return;
+
+  const timer = setTimeout(() => {
+    botTimers.delete(room.roomCode);
+    const current = rooms.get(room.roomCode);
+    if (!current || current.phase !== 'playing') return;
+
+    const decision = chooseBotTurnAction(current, activePlayer.playerId);
+    if (!decision) return;
+
+    let ok = false;
+    if (decision.type === 'draw') {
+      ok = drawTile(current, activePlayer.playerId).ok;
+    } else if (decision.type === 'win') {
+      ok = declareSelfDrawWin(current, activePlayer.playerId).ok;
+    } else if (decision.type === 'self_kong') {
+      ok = declareSelfKong(current, activePlayer.playerId, decision.tileKey).ok;
+    } else if (decision.type === 'discard') {
+      ok = discardTile(current, activePlayer.playerId, decision.tileId).ok;
+    }
+
+    if (ok) {
+      console.log(
+        `[bot_turn] room=${current.roomCode} bot=${activePlayer.name} action=${decision.type}`
+      );
+      broadcastRoomState(io, current);
+      if (rooms.get(room.roomCode)?.phase === 'round_over') broadcastRoomsList(io);
+    }
+  }, 650);
+  botTimers.set(room.roomCode, timer);
 }
 
 function generateRoomCode(): string {
@@ -45,6 +124,7 @@ function broadcastRoomState(io: Server, room: EngineRoom) {
       io.to(player.socketId).emit('room_state', buildViewForPlayer(room, player.playerId));
     }
   }
+  scheduleBotActionIfNeeded(io, room);
 }
 
 const app = express();
@@ -104,6 +184,7 @@ io.on('connection', (socket) => {
             playerId,
             socketId: socket.id,
             name: trimmedName,
+            isBot: false,
             seatIndex: 0,
             connected: true,
             money: STARTING_MONEY,
@@ -188,6 +269,7 @@ io.on('connection', (socket) => {
         playerId,
         socketId: socket.id,
         name: trimmedName,
+        isBot: false,
         seatIndex,
         connected: true,
         money: STARTING_MONEY,
@@ -219,6 +301,32 @@ io.on('connection', (socket) => {
 
     console.log(`[update_rules] room=${room.roomCode} rules=${JSON.stringify(room.rules)}`);
     broadcastRoomState(io, room);
+  });
+
+  socket.on('add_bot', () => {
+    if (!currentRoomCode || !currentPlayerId) return;
+    const room = rooms.get(currentRoomCode);
+    if (!room) return;
+
+    const res = addBotToRoom(room, currentPlayerId);
+    if (!res.ok) return;
+
+    console.log(`[add_bot] room=${room.roomCode} bot=${res.bot?.name}`);
+    broadcastRoomState(io, room);
+    broadcastRoomsList(io);
+  });
+
+  socket.on('remove_bot', ({ botPlayerId }: { botPlayerId: string }) => {
+    if (!currentRoomCode || !currentPlayerId) return;
+    const room = rooms.get(currentRoomCode);
+    if (!room) return;
+
+    const res = removeBotFromRoom(room, currentPlayerId, botPlayerId);
+    if (!res.ok) return;
+
+    console.log(`[remove_bot] room=${room.roomCode} botId=${botPlayerId}`);
+    broadcastRoomState(io, room);
+    broadcastRoomsList(io);
   });
 
   socket.on('start_game', () => {
@@ -331,8 +439,9 @@ io.on('connection', (socket) => {
     const code = roomCode.trim().toUpperCase();
     const room = rooms.get(code);
     if (!room) return;
-    // Allow deleting any room where nobody is currently online (or empty lobby)
-    if (room.players.some((p) => p.connected)) return;
+    // Allow deleting any room where no human player is currently online
+    if (room.players.some((p) => !p.isBot && p.connected)) return;
+    clearBotTimer(code);
     rooms.delete(code);
     console.log(`[delete_room] deleted room=${code}`);
     broadcastRoomsList(io);
@@ -354,14 +463,16 @@ io.on('connection', (socket) => {
       room.players.forEach((p, idx) => {
         p.seatIndex = idx;
       });
-      if (room.players.length === 0) {
+      if (room.players.length === 0 || room.players.every((p) => p.isBot)) {
+        clearBotTimer(code);
         rooms.delete(code);
         console.log(`[leave_room] deleted empty lobby=${code}`);
         broadcastRoomsList(io);
         return;
       }
       if (room.hostPlayerId === pid) {
-        room.hostPlayerId = room.players[0].playerId;
+        const nextHuman = room.players.find((p) => !p.isBot) ?? room.players[0];
+        room.hostPlayerId = nextHuman.playerId;
       }
     } else {
       // Keep active/paused games in memory so players can resume later from the Home screen
