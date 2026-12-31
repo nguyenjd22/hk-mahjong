@@ -137,3 +137,19 @@ export interface RoomStateView {
   /** Short status message describing the last notable event */
   lastEvent: string | null;
 }
+
+export interface RoomSummaryPlayer {
+  name: string;
+  seatWind: WindValue;
+  connected: boolean;
+  money: number;
+}
+
+export interface RoomSummary {
+  roomCode: string;
+  phase: 'lobby' | 'playing' | 'round_over';
+  roundWind: WindValue;
+  roundNumber: number;
+  wallRemaining: number;
+  players: RoomSummaryPlayer[];
+}

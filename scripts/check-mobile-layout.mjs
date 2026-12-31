@@ -173,15 +173,32 @@ try {
   await pages[0].click('button:has-text("Start Game")');
   await pages[0].waitForSelector('.hand-tiles .mj-tile-hand');
 
-  // Have Alex discard 1 tile so discard pond has a tile and Mom gets the Draw Tile button
-  await pages[0].locator('.hand-tiles .mj-tile-hand').first().click();
-  await pages[0].waitForTimeout(250);
+  // Since seat order is randomized at game start, find whichever player is East (has clickable discard tile)
+  let dealerIdx = 0;
+  for (let i = 0; i < 4; i++) {
+    const clickableCount = await pages[i].locator('.hand-tiles .mj-tile-clickable').count();
+    if (clickableCount > 0) {
+      dealerIdx = i;
+      break;
+    }
+  }
+  await pages[dealerIdx].locator('.hand-tiles .mj-tile-clickable').first().click();
+  await pages[dealerIdx].waitForTimeout(250);
 
-  // Audit Mom's view (has Draw Tile button!) across iPhone AND Samsung viewports
-  const iphoneLand = await auditViewport(pages[1], 'iphone-landscape', 844, 340, 80);
-  const iphonePort = await auditViewport(pages[1], 'iphone-portrait', 390, 740, 140);
-  const samsungLand = await auditViewport(pages[1], 'samsung-landscape', 740, 300, 70);
-  const samsungPort = await auditViewport(pages[1], 'samsung-portrait', 360, 640, 120);
+  // Find whichever player now has the Draw Tile button (next seat after dealer)
+  let nextIdx = (dealerIdx + 1) % 4;
+  for (let i = 0; i < 4; i++) {
+    if ((await pages[i].locator('button:has-text("Draw Tile")').count()) > 0) {
+      nextIdx = i;
+      break;
+    }
+  }
+
+  // Audit next player's view (has Draw Tile button!) across iPhone AND Samsung viewports
+  const iphoneLand = await auditViewport(pages[nextIdx], 'iphone-landscape', 844, 340, 80);
+  const iphonePort = await auditViewport(pages[nextIdx], 'iphone-portrait', 390, 740, 140);
+  const samsungLand = await auditViewport(pages[nextIdx], 'samsung-landscape', 740, 300, 70);
+  const samsungPort = await auditViewport(pages[nextIdx], 'samsung-portrait', 360, 640, 120);
 
   const allFailures = [...iphoneLand, ...iphonePort, ...samsungLand, ...samsungPort];
   if (allFailures.length > 0) {

@@ -7,6 +7,7 @@ import type {
   Meld,
   PlayerPayout,
   RoomStateView,
+  RoomSummary,
   RoundResult,
   ScoreResult,
   SelfKongOption,
@@ -503,12 +504,78 @@ export function setNoPongKong(
   return { ok: true };
 }
 
-export function startGame(room: EngineRoom, customWall?: Tile[]): { ok: boolean; error?: string } {
+/**
+ * Attempts to reconnect a returning player either by exact `playerId`
+ * OR (if the game is already underway or playerId was wiped by Safari)
+ * by matching the username (case-insensitive) of a currently OFFLINE seat.
+ */
+export function findReconnectPlayer(
+  room: EngineRoom,
+  playerId: string,
+  name: string
+): { player: EnginePlayer; reclaimedByName: boolean } | null {
+  const byId = room.players.find((p) => p.playerId === playerId);
+  if (byId) {
+    return { player: byId, reclaimedByName: false };
+  }
+
+  const normalized = name.trim().toLowerCase();
+  if (!normalized) return null;
+
+  const offlineByName = room.players.find(
+    (p) => !p.connected && p.name.trim().toLowerCase() === normalized
+  );
+  if (!offlineByName) return null;
+
+  // Migrate playerId references inside the room so pending claims / host stay intact
+  const oldId = offlineByName.playerId;
+  offlineByName.playerId = playerId;
+  if (room.hostPlayerId === oldId) {
+    room.hostPlayerId = playerId;
+  }
+  if (room.pendingClaim) {
+    const elig = room.pendingClaim.eligible.get(oldId);
+    if (elig) {
+      room.pendingClaim.eligible.delete(oldId);
+      room.pendingClaim.eligible.set(playerId, elig);
+    }
+    const resp = room.pendingClaim.responses.get(oldId);
+    if (resp) {
+      room.pendingClaim.responses.delete(oldId);
+      room.pendingClaim.responses.set(playerId, resp);
+    }
+  }
+
+  return { player: offlineByName, reclaimedByName: true };
+}
+
+export function buildRoomSummary(room: EngineRoom): RoomSummary {
+  return {
+    roomCode: room.roomCode,
+    phase: room.phase,
+    roundWind: room.roundWind,
+    roundNumber: room.roundNumber,
+    wallRemaining: room.wall.length,
+    players: room.players.map((p) => ({
+      name: p.name,
+      seatWind: getSeatWind(room, p.seatIndex),
+      connected: p.connected,
+      money: p.money,
+    })),
+  };
+}
+
+export function startGame(
+  room: EngineRoom,
+  customWall?: Tile[],
+  randomizeSeats = !customWall
+): { ok: boolean; error?: string } {
   if (room.players.length < 2) {
     return { ok: false, error: 'Need at least 2 players to start.' };
   }
 
-  // Rotate dealer if starting a new round after a non-dealer won
+  // Rotate dealer if starting a new round after a non-dealer won;
+  // when starting fresh from the lobby, randomize seat order so the creator isn't always East.
   if (room.phase === 'round_over') {
     room.roundNumber += 1;
     if (room.roundResult?.type === 'win') {
@@ -523,6 +590,14 @@ export function startGame(room: EngineRoom, customWall?: Tile[]): { ok: boolean;
     }
   } else {
     room.roundNumber = 1;
+    room.roundWind = 'E';
+    room.dealerSeatIndex = 0;
+    if (randomizeSeats) {
+      room.players = shuffle(room.players);
+      room.players.forEach((p, idx) => {
+        p.seatIndex = idx;
+      });
+    }
   }
 
   room.wall = customWall ? [...customWall] : shuffle(createFullDeck());

@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-import type { ClaimActionType, HouseRules, RoomStateView, Tile, WindValue } from '@hk-mahjong/shared';
+import type {
+  ClaimActionType,
+  HouseRules,
+  RoomStateView,
+  RoomSummary,
+  Tile,
+  WindValue,
+} from '@hk-mahjong/shared';
 import { MahjongTile } from './components/MahjongTile';
 
 const WIND_LABELS: Record<string, string> = {
@@ -33,15 +40,22 @@ function isGoodFlower(flower: Tile, seatWind: WindValue | undefined, allFlowers:
 }
 
 /**
- * Gives each browser tab a stable playerId that survives page refreshes,
- * while letting you open 2-4 tabs on the same computer as distinct players.
+ * Uses localStorage on deployed sites (so iPhone Safari survives backgrounding/re-opening links),
+ * and sessionStorage on localhost so you can still test multiple tabs on one computer.
  */
+function getPlayerStorage(): Storage {
+  const host = window.location.hostname;
+  const isLocal = host === 'localhost' || host === '127.0.0.1';
+  return isLocal ? sessionStorage : localStorage;
+}
+
 function getTabPlayerId(): string {
+  const storage = getPlayerStorage();
   const key = 'hk_mahjong_player_id';
-  let id = sessionStorage.getItem(key);
+  let id = storage.getItem(key);
   if (!id) {
     id = crypto.randomUUID();
-    sessionStorage.setItem(key, id);
+    storage.setItem(key, id);
   }
   return id;
 }
@@ -58,6 +72,7 @@ export function App() {
   const [name, setName] = useState('');
   const [roomCodeInput, setRoomCodeInput] = useState(() => getRoomCodeFromUrl());
   const [roomState, setRoomState] = useState<RoomStateView | null>(null);
+  const [activeGames, setActiveGames] = useState<RoomSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -65,7 +80,8 @@ export function App() {
   const activeRoomRef = useRef<{ roomCode: string; name: string } | null>(null);
 
   useEffect(() => {
-    const savedRaw = sessionStorage.getItem('hk_mahjong_active_room');
+    const storage = getPlayerStorage();
+    const savedRaw = storage.getItem('hk_mahjong_active_room');
     const urlRoom = getRoomCodeFromUrl();
     if (savedRaw && urlRoom) {
       try {
@@ -74,7 +90,7 @@ export function App() {
           activeRoomRef.current = parsed;
         }
       } catch {
-        sessionStorage.removeItem('hk_mahjong_active_room');
+        storage.removeItem('hk_mahjong_active_room');
       }
     }
 
@@ -91,7 +107,7 @@ export function App() {
           (res: { ok: boolean; error?: string }) => {
             if (!res.ok) {
               activeRoomRef.current = null;
-              sessionStorage.removeItem('hk_mahjong_active_room');
+              storage.removeItem('hk_mahjong_active_room');
               setRoomState(null);
               setError(res.error || 'Previous room is no longer available.');
             }
@@ -102,13 +118,17 @@ export function App() {
 
     s.on('disconnect', () => setConnected(false));
 
+    s.on('rooms_list', (list: RoomSummary[]) => {
+      setActiveGames(list);
+    });
+
     s.on('room_state', (state: RoomStateView) => {
       setRoomState(state);
       setError(null);
       const meInRoom = state.players.find((p) => p.playerId === state.myPlayerId);
       const active = { roomCode: state.roomCode, name: meInRoom?.name ?? '' };
       activeRoomRef.current = active;
-      sessionStorage.setItem('hk_mahjong_active_room', JSON.stringify(active));
+      storage.setItem('hk_mahjong_active_room', JSON.stringify(active));
 
       const url = new URL(window.location.href);
       url.searchParams.set('room', state.roomCode);
@@ -140,12 +160,16 @@ export function App() {
     );
   };
 
-  const handleJoinRoom = () => {
-    if (!socket || !roomCodeInput.trim()) return;
+  const handleJoinRoom = (overrideCode?: string, overrideName?: string) => {
+    const targetCode = (overrideCode ?? roomCodeInput).trim();
+    const targetName = overrideName ?? name;
+    if (!socket || !targetCode) return;
     setError(null);
+    if (overrideName !== undefined) setName(overrideName);
+    if (overrideCode !== undefined) setRoomCodeInput(overrideCode);
     socket.emit(
       'join_room',
-      { roomCode: roomCodeInput, playerId, name },
+      { roomCode: targetCode, playerId, name: targetName },
       (res: { ok: boolean; error?: string }) => {
         if (!res.ok) setError(res.error || 'Failed to join room.');
       }
@@ -193,7 +217,7 @@ export function App() {
     }
     socket?.emit('leave_room');
     activeRoomRef.current = null;
-    sessionStorage.removeItem('hk_mahjong_active_room');
+    getPlayerStorage().removeItem('hk_mahjong_active_room');
     setRoomState(null);
     setRoomCodeInput('');
     setError(null);
@@ -243,7 +267,7 @@ export function App() {
             />
             <button
               className="btn-secondary"
-              onClick={handleJoinRoom}
+              onClick={() => handleJoinRoom()}
               disabled={!connected || !roomCodeInput.trim()}
             >
               Join Room
@@ -251,6 +275,76 @@ export function App() {
           </div>
 
           {error && <p className="error">{error}</p>}
+
+          {activeGames.length > 0 && (
+            <div className="active-games">
+              <div className="divider">Active Games ({activeGames.length})</div>
+              <div className="active-games-list">
+                {activeGames.map((g) => {
+                  const allOffline = g.players.every((p) => !p.connected);
+                  return (
+                    <div key={g.roomCode} className="active-game-card">
+                      <div className="active-game-top">
+                        <div>
+                          <strong>Room {g.roomCode}</strong>{' '}
+                          <span className="muted">
+                            &bull;{' '}
+                            {g.phase === 'lobby'
+                              ? `Lobby (${g.players.length}/4)`
+                              : g.phase === 'round_over'
+                              ? `Round #${g.roundNumber} Over`
+                              : `${WIND_LABELS[g.roundWind]} Round #${g.roundNumber} (${g.wallRemaining} left)`}
+                          </span>
+                        </div>
+                        <div className="active-game-btns">
+                          <button
+                            className="btn-secondary btn-sm"
+                            onClick={() => handleJoinRoom(g.roomCode)}
+                            disabled={!connected}
+                          >
+                            {g.phase === 'lobby' ? 'Join' : 'Resume'}
+                          </button>
+                          {allOffline && (
+                            <button
+                              className="btn-leave btn-sm"
+                              onClick={() => {
+                                if (window.confirm(`Delete paused Room ${g.roomCode}?`)) {
+                                  socket?.emit('delete_room', { roomCode: g.roomCode });
+                                }
+                              }}
+                              title="Delete paused game"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="active-game-players">
+                        {g.players.map((p, idx) =>
+                          !p.connected && g.phase !== 'lobby' ? (
+                            <button
+                              key={`${p.name}-${idx}`}
+                              type="button"
+                              className="player-chip player-chip-reclaim"
+                              onClick={() => handleJoinRoom(g.roomCode, p.name)}
+                              title={`Reclaim offline seat as ${p.name}`}
+                            >
+                              {p.name} (${p.money}) 🔴 Rejoin
+                            </button>
+                          ) : (
+                            <span key={`${p.name}-${idx}`} className="player-chip">
+                              {p.name} (${p.money}) {p.connected ? '🟢' : '🔴'}
+                            </span>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );

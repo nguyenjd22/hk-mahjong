@@ -7,6 +7,7 @@ import {
   declareSelfKong,
   discardTile,
   drawTile,
+  findReconnectPlayer,
   getChowOptions,
   setNoPongKong,
   sortHand,
@@ -425,7 +426,7 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
 
   it('keeps dealer when dealer wins, rotates dealer when non-dealer wins, and advances roundWind after full cycle', () => {
     const room = makeRoom(2);
-    startGame(room);
+    startGame(room, undefined, false);
     expect(room.dealerSeatIndex).toBe(0);
     expect(room.roundWind).toBe('E');
     expect(buildViewForPlayer(room, 'p0').players.map((p) => p.seatWind)).toEqual(['E', 'S']);
@@ -787,5 +788,34 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
     expect(room.turnPhase).toBe('discard');
     expect(room.turnSeatIndex).toBe(1);
     expect(room.pendingClaim).toBeNull();
+  });
+
+  it('reclaims an offline seat by matching username (case-insensitive) without hijacking online players', () => {
+    const room = makeRoom(3);
+    room.phase = 'playing';
+    room.players[0].name = 'Alex';
+    room.players[0].connected = true;
+    room.players[1].name = 'Mom';
+    room.players[1].connected = false; // Offline!
+
+    // Online player cannot be hijacked by matching name with a different playerId
+    expect(findReconnectPlayer(room, 'new-device-id', 'Alex')).toBeNull();
+
+    // Offline player CAN be reclaimed by matching name (case-insensitive)
+    const reclaimed = findReconnectPlayer(room, 'new-safari-id', '  mom ');
+    expect(reclaimed).not.toBeNull();
+    expect(reclaimed!.reclaimedByName).toBe(true);
+    expect(reclaimed!.player.seatIndex).toBe(1);
+    expect(reclaimed!.player.playerId).toBe('new-safari-id');
+  });
+
+  it('randomizes seat order on initial game start while preserving valid seat indices and 14/13 dealing', () => {
+    const room = makeRoom(4);
+    startGame(room);
+    expect(room.players.map((p) => p.seatIndex)).toEqual([0, 1, 2, 3]);
+    expect(room.players[0].hand).toHaveLength(14);
+    expect(room.players[1].hand).toHaveLength(13);
+    expect(room.players[2].hand).toHaveLength(13);
+    expect(room.players[3].hand).toHaveLength(13);
   });
 });

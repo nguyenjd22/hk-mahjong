@@ -7,12 +7,14 @@ import cors from 'cors';
 import { Server } from 'socket.io';
 import type { ClaimActionType, HouseRules } from '@hk-mahjong/shared';
 import {
+  buildRoomSummary,
   buildViewForPlayer,
   createDefaultRules,
   declareSelfDrawWin,
   declareSelfKong,
   discardTile,
   drawTile,
+  findReconnectPlayer,
   setNoPongKong,
   startGame,
   STARTING_MONEY,
@@ -22,6 +24,11 @@ import {
 } from './engine.js';
 
 const rooms = new Map<string, EngineRoom>();
+
+function broadcastRoomsList(io: Server) {
+  const summaries = [...rooms.values()].map(buildRoomSummary);
+  io.emit('rooms_list', summaries);
+}
 
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -70,6 +77,7 @@ const io = new Server(httpServer, {
 
 io.on('connection', (socket) => {
   console.log(`[connect] socket=${socket.id}`);
+  socket.emit('rooms_list', [...rooms.values()].map(buildRoomSummary));
 
   let currentRoomCode: string | null = null;
   let currentPlayerId: string | null = null;
@@ -126,6 +134,7 @@ io.on('connection', (socket) => {
       console.log(`[create_room] room=${roomCode} host=${trimmedName}`);
       callback?.({ ok: true, roomCode });
       broadcastRoomState(io, room);
+      broadcastRoomsList(io);
     }
   );
 
@@ -142,22 +151,30 @@ io.on('connection', (socket) => {
         return;
       }
 
-      const existing = room.players.find((p) => p.playerId === playerId);
-      if (existing) {
+      const reconnect = findReconnectPlayer(room, playerId, name);
+      if (reconnect) {
+        const existing = reconnect.player;
         existing.socketId = socket.id;
         existing.connected = true;
         if (name.trim()) existing.name = name.trim();
         currentRoomCode = code;
         currentPlayerId = playerId;
         socket.join(code);
-        console.log(`[reconnect] room=${code} player=${existing.name}`);
+        console.log(
+          `[reconnect] room=${code} player=${existing.name} byName=${reconnect.reclaimedByName}`
+        );
         callback?.({ ok: true });
         broadcastRoomState(io, room);
+        broadcastRoomsList(io);
         return;
       }
 
       if (room.phase !== 'lobby') {
-        callback?.({ ok: false, error: 'Game has already started.' });
+        callback?.({
+          ok: false,
+          error:
+            'Game has already started. To rejoin an offline seat, enter the exact username of a disconnected (🔴) player.',
+        });
         return;
       }
       if (room.players.length >= 4) {
@@ -188,6 +205,7 @@ io.on('connection', (socket) => {
       console.log(`[join_room] room=${code} player=${trimmedName} seat=${seatIndex}`);
       callback?.({ ok: true });
       broadcastRoomState(io, room);
+      broadcastRoomsList(io);
     }
   );
 
@@ -213,6 +231,7 @@ io.on('connection', (socket) => {
 
     console.log(`[start_game] room=${room.roomCode} players=${room.players.length}`);
     broadcastRoomState(io, room);
+    broadcastRoomsList(io);
   });
 
   socket.on('declare_win', () => {
@@ -228,6 +247,7 @@ io.on('connection', (socket) => {
       `[declare_win] room=${room.roomCode} player=${player?.name} faan=${res.score?.cappedFaan}`
     );
     broadcastRoomState(io, room);
+    broadcastRoomsList(io);
   });
 
   socket.on('declare_self_kong', ({ tileKey }: { tileKey: string }) => {
@@ -301,8 +321,22 @@ io.on('connection', (socket) => {
         `[submit_claim] room=${room.roomCode} player=${player?.name} action=${action} resolved=${res.resolved}`
       );
       broadcastRoomState(io, room);
+      if (room.phase === 'round_over') {
+        broadcastRoomsList(io);
+      }
     }
   );
+
+  socket.on('delete_room', ({ roomCode }: { roomCode: string }) => {
+    const code = roomCode.trim().toUpperCase();
+    const room = rooms.get(code);
+    if (!room) return;
+    // Allow deleting any room where nobody is currently online (or empty lobby)
+    if (room.players.some((p) => p.connected)) return;
+    rooms.delete(code);
+    console.log(`[delete_room] deleted room=${code}`);
+    broadcastRoomsList(io);
+  });
 
   socket.on('leave_room', () => {
     if (!currentRoomCode || !currentPlayerId) return;
@@ -322,27 +356,25 @@ io.on('connection', (socket) => {
       });
       if (room.players.length === 0) {
         rooms.delete(code);
-        console.log(`[leave_room] deleted empty room=${code}`);
+        console.log(`[leave_room] deleted empty lobby=${code}`);
+        broadcastRoomsList(io);
         return;
       }
       if (room.hostPlayerId === pid) {
         room.hostPlayerId = room.players[0].playerId;
       }
     } else {
+      // Keep active/paused games in memory so players can resume later from the Home screen
       const player = room.players.find((p) => p.playerId === pid);
       if (player) {
         player.connected = false;
         player.socketId = null;
       }
-      if (room.players.every((p) => !p.connected)) {
-        rooms.delete(code);
-        console.log(`[leave_room] deleted abandoned room=${code}`);
-        return;
-      }
     }
 
     console.log(`[leave_room] room=${code} playerId=${pid}`);
     broadcastRoomState(io, room);
+    broadcastRoomsList(io);
   });
 
   socket.on('disconnect', () => {
@@ -355,6 +387,7 @@ io.on('connection', (socket) => {
     if (player && player.socketId === socket.id) {
       player.connected = false;
       broadcastRoomState(io, room);
+      broadcastRoomsList(io);
     }
   });
 });
