@@ -412,6 +412,7 @@ export function declareSelfKong(
       type: 'kong',
       tiles: sortHand(taken),
       fromSeatIndex: player.seatIndex,
+      concealed: true,
     });
   } else {
     const idx = player.hand.findIndex((t) => `${t.suit}:${t.value}` === tileKey);

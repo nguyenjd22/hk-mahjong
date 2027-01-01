@@ -16,6 +16,8 @@ export interface Meld {
   type: MeldType;
   tiles: Tile[];
   fromSeatIndex: number;
+  /** True for Concealed Kong (An Kong) — keeps Mo Lok Dei (+1 Faan) */
+  concealed?: boolean;
 }
 
 export interface HouseRules {

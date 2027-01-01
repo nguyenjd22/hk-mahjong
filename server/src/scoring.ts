@@ -51,8 +51,9 @@ export function calculateVisibleFaan(params: {
   const seatNum = params.seatWindIndex + 1;
   const seatWind = SEAT_WINDS[params.seatWindIndex];
 
-  // Concealed hand (Mo Lok Dei) while no melds are exposed
-  if (params.exposedMelds.length === 0) {
+  // Concealed hand (Mo Lok Dei) while no melds were claimed from opponents
+  // (Concealed Kongs / An Kong keep Mo Lok Dei!)
+  if (params.exposedMelds.every((m) => m.concealed)) {
     faan += 1;
   }
 
@@ -364,8 +365,8 @@ function scoreStandardDecomposition(
     breakdown.push({ name: 'All Chows (Ping Wu)', faan: 1 });
   }
 
-  // Concealed hand (no exposed melds / Mo Lok Dei)
-  if (ctx.exposedMelds.length === 0) {
+  // Concealed hand (no melds claimed from opponents / Mo Lok Dei — Concealed Kong keeps it!)
+  if (ctx.exposedMelds.every((m) => m.concealed)) {
     breakdown.push({ name: 'Concealed Hand (Mo Lok Dei)', faan: 1 });
   }
 

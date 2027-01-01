@@ -328,4 +328,72 @@ describe('HK Mahjong hand evaluator & Faan scoring (scoring.ts)', () => {
     });
     expect(visible).toBe(4);
   });
+
+  it('keeps Mo Lok Dei (+1 Faan) for a Concealed Kong (An Kong), but drops it for an Open Kong', () => {
+    const concealedKong: Meld = {
+      type: 'kong',
+      tiles: [t('dots', '5'), t('dots', '5'), t('dots', '5'), t('dots', '5')],
+      fromSeatIndex: 0,
+      concealed: true,
+    };
+    const openKong: Meld = {
+      type: 'kong',
+      tiles: [t('dots', '5'), t('dots', '5'), t('dots', '5'), t('dots', '5')],
+      fromSeatIndex: 1,
+    };
+
+    // Visible Faan: Concealed Kong keeps Mo Lok Dei (+1) + No Flowers (+1) = 2
+    expect(
+      calculateVisibleFaan({
+        exposedMelds: [concealedKong],
+        flowers: [],
+        seatWindIndex: 0,
+        roundWind: 'E',
+        maxFaan: 8,
+      })
+    ).toBe(2);
+
+    // Visible Faan: Open Kong drops Mo Lok Dei -> only No Flowers (+1) = 1
+    expect(
+      calculateVisibleFaan({
+        exposedMelds: [openKong],
+        flowers: [],
+        seatWindIndex: 0,
+        roundWind: 'E',
+        maxFaan: 8,
+      })
+    ).toBe(1);
+
+    // Final Win Score: Concealed Kong still awards Concealed Hand (Mo Lok Dei)
+    const remaining11: Tile[] = [
+      t('bamboo', '1'), t('bamboo', '2'), t('bamboo', '3'),
+      t('characters', '4'), t('characters', '5'), t('characters', '6'),
+      t('dots', '7'), t('dots', '8'), t('dots', '9'),
+      t('winds', 'N'), t('winds', 'N'),
+    ];
+    const winWithConcealedKong = evaluateWinningHand({
+      concealedTiles: remaining11,
+      exposedMelds: [concealedKong],
+      flowers: [t('flowers', 'F2')], // non-matching flower -> 0 flower faan
+      seatIndex: 0,
+      roundWind: 'E',
+      isSelfDraw: false,
+      rules: { ...DEFAULT_HOUSE_RULES, minFaan: 1 },
+    });
+    expect(winWithConcealedKong).not.toBeNull();
+    expect(winWithConcealedKong!.breakdown.some((b) => b.name.includes('Mo Lok Dei'))).toBe(true);
+    expect(winWithConcealedKong!.totalFaan).toBe(1);
+
+    // Open Kong with same tiles -> 0 Faan (rejected at minFaan = 1)
+    const winWithOpenKong = evaluateWinningHand({
+      concealedTiles: remaining11,
+      exposedMelds: [openKong],
+      flowers: [t('flowers', 'F2')],
+      seatIndex: 0,
+      roundWind: 'E',
+      isSelfDraw: false,
+      rules: { ...DEFAULT_HOUSE_RULES, minFaan: 1 },
+    });
+    expect(winWithOpenKong).toBeNull();
+  });
 });
