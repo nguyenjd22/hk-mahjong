@@ -23,6 +23,7 @@ export interface Meld {
 export interface HouseRules {
   minFaan: number;               // e.g. 0, 1, or 3
   maxFaan: number;               // e.g. 8 or 10
+  allowHints: boolean;           // Allow players to use the AI Hint button
   allowSevenPairs: boolean;      // 7 pairs = 4 faan
   allowThirteenOrphans: boolean; // 13 orphans = maxFaan
 }

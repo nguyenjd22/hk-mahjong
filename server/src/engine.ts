@@ -192,6 +192,9 @@ export function updateRules(
       room.rules.minFaan = room.rules.maxFaan;
     }
   }
+  if (patch.allowHints !== undefined) {
+    room.rules.allowHints = Boolean(patch.allowHints);
+  }
   if (patch.allowSevenPairs !== undefined) {
     room.rules.allowSevenPairs = Boolean(patch.allowSevenPairs);
   }

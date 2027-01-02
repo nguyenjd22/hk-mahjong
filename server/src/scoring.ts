@@ -13,6 +13,7 @@ export const STARTING_MONEY = 400;
 export const DEFAULT_HOUSE_RULES: HouseRules = {
   minFaan: 1,
   maxFaan: 8,
+  allowHints: true,
   allowSevenPairs: true,
   allowThirteenOrphans: true,
 };

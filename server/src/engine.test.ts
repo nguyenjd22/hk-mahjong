@@ -329,10 +329,14 @@ describe('Claim window & priority (Chow / Pong / Kong)', () => {
   it('allows host to update lobby house rules and rejects non-host updates', () => {
     const room = makeRoom(2);
     expect(updateRules(room, 'p1', { minFaan: 0 }).ok).toBe(false);
-    expect(updateRules(room, 'p0', { minFaan: 0, maxFaan: 10, allowSevenPairs: false }).ok).toBe(true);
+    expect(
+      updateRules(room, 'p0', { minFaan: 0, maxFaan: 10, allowHints: false, allowSevenPairs: false })
+        .ok
+    ).toBe(true);
     expect(room.rules).toEqual({
       minFaan: 0,
       maxFaan: 10,
+      allowHints: false,
       allowSevenPairs: false,
       allowThirteenOrphans: true,
     });

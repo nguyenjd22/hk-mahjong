@@ -422,7 +422,7 @@ io.on('connection', (socket) => {
         return;
       }
       const room = rooms.get(currentRoomCode);
-      if (!room || room.phase !== 'playing') {
+      if (!room || room.phase !== 'playing' || !room.rules.allowHints) {
         callback?.({ ok: false });
         return;
       }

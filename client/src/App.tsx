@@ -475,6 +475,26 @@ export function App() {
                 </button>
               </div>
             </div>
+
+            <div className="rule-row">
+              <span>AI Hints</span>
+              <div className="rule-toggle">
+                <button
+                  className={roomState.rules.allowHints ? 'pill-active' : 'pill'}
+                  disabled={!isHost}
+                  onClick={() => handleUpdateRules({ allowHints: true })}
+                >
+                  On
+                </button>
+                <button
+                  className={!roomState.rules.allowHints ? 'pill-active' : 'pill'}
+                  disabled={!isHost}
+                  onClick={() => handleUpdateRules({ allowHints: false })}
+                >
+                  Off
+                </button>
+              </div>
+            </div>
           </div>
 
           {isHost ? (
@@ -831,14 +851,16 @@ export function App() {
               >
                 {roomState.myNoPongKong ? '🚫 No Pong/Kong: ON' : 'No Pong/Kong: OFF'}
               </button>
-              <button
-                className="btn-hint"
-                onClick={handleRequestHint}
-                disabled={!(isMyTurn || (claim && !claim.hasResponded))}
-                title="See what the AI bot would recommend right now"
-              >
-                💡 Hint
-              </button>
+              {roomState.rules.allowHints && (
+                <button
+                  className="btn-hint"
+                  onClick={handleRequestHint}
+                  disabled={!(isMyTurn || (claim && !claim.hasResponded))}
+                  title="See what the AI bot would recommend right now"
+                >
+                  💡 Hint
+                </button>
+              )}
             </div>
 
             <div className="hand-actions">
